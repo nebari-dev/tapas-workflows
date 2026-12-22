@@ -114,6 +114,12 @@ class RunTest(unittest.TestCase):
         self.assertIn("Reported by alice from PowerShift.", q["context"])
         self.assertEqual(self.b.state_get("report:r1")["title"], "Export to CSV drops the last row")
 
+    def test_without_a_reporter_the_issue_credits_the_owner_by_name(self):
+        self.b = blocks.LocalBlocks(self.b.folder, out=io.StringIO(), owner="alice", names={"alice": "Alice Example"})
+        report.start(self.b, self.agent(AGENT_DRAFT), REPORT, "example-org/widgets", "C0123ABCD", "", DAY, report_id="r2")
+        self.assertEqual(self.given[-1]["reporter"], "Alice Example")
+        self.assertIn("Reported by Alice Example from PowerShift.", self.b.questions()[-1]["context"])
+
     def test_a_draft_that_fails_the_checks_asks_nobody(self):
         with self.assertRaises(ValueError):
             self.start(dict(AGENT_DRAFT, title="two\nlines"))

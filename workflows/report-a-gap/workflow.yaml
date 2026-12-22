@@ -14,7 +14,8 @@ inputs:
     description: The Slack channel ID to post them in, such as C0123ABCD (channel details, at the bottom).
   - name: reporter
     type: string
-    description: Your name, as the issues should credit it.
+    default: ""
+    description: The name the issues credit; empty for your name on the platform.
   - name: key
     type: string
     default: ""

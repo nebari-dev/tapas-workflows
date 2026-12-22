@@ -124,7 +124,7 @@ def start(b, agent, text, repo, channel, reporter, today, report_id=None):
     text = blocks.clean(text, 8000)
     if not text:
         raise ValueError("report must say, in plain words, what is broken or missing")
-    reporter = blocks.clean(reporter, 80).replace("\n", " ")
+    reporter = blocks.clean(reporter, 80).replace("\n", " ") or b.owner_name()
     got = agent(DRAFT, {"report": text, "reporter": reporter})
     if not isinstance(got, dict):
         raise ValueError("the agent's draft is not an object with kind, title and body")
