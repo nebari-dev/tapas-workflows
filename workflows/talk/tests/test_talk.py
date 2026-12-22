@@ -214,6 +214,46 @@ class NamesTest(unittest.TestCase):
         self.assertIn("| Write the notes | Alice Example | 2026-12-24 |", text)
 
 
+class ResultTest(unittest.TestCase):
+    """Each run sets the one plain line people see for it, with names."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO(), owner="alice", names=NAMES)
+        talk.start(self.b, "owner", "bob", "Who covers support", DAY, talk_id="t1")
+
+    def say(self, person, text, status="answered"):
+        key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
+        talk.answer(self.b, key, text, status, DAY)
+
+    def test_each_run_says_what_it_did(self):
+        self.assertEqual(self.b.result(), "Asked Alice Example and Bob Example what matters to them about \u201cWho covers support\u201d.")
+        self.say("owner", "I need a break.")
+        self.assertEqual(self.b.result(), "Noted Alice Example's answer; waiting for Bob Example.")
+        self.say("bob", "Family visit.")
+        self.assertEqual(self.b.result(), "Asked Alice Example and Bob Example what the other needs.")
+        self.say("owner", "c")
+        self.say("bob", "d")
+        self.assertEqual(self.b.result(), "Asked Alice Example and Bob Example for next steps.")
+        self.say("owner", "Ask carol | Bob Example | 2026-12-23")
+        self.say("bob", "Write notes | Alice Example | 2026-12-24")
+        self.assertEqual(self.b.result(), "Asked Alice Example and Bob Example to agree to 2 next steps.")
+        self.say("owner", "I agree")
+        self.say("bob", "I agree")
+        self.assertEqual(self.b.result(), "Both accepted 2 next steps.")
+
+    def test_a_re_ask_an_end_and_an_answer_not_waited_on(self):
+        for person, text in [("owner", "a"), ("bob", "b"), ("owner", "c"), ("bob", "d")]:
+            self.say(person, text)
+        self.say("owner", "no idea")
+        self.assertEqual(self.b.result(), "Asked Alice Example again: the answer could not be used.")
+        self.say("bob", "", status="declined")
+        self.assertEqual(self.b.result(), "The talk ended. Bob Example declined to go on.")
+        talk.answer(self.b, "t1:views:1:0", "late", "answered", DAY)
+        self.assertEqual(self.b.result(), "Nothing to do: this talk is not waiting on that answer.")
+
+
 class AgentStepsTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()

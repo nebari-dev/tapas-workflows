@@ -83,8 +83,36 @@ def start(b, person_a, person_b, topic, today, talk_id=None, agent=None):
     asks = []
     ask_both(asks, rec, today)
     b.state_set(PREFIX + talk_id, rec, rev=0)  # saved first: an answer may come back at once
-    send(b, talk_id, rec, asks)
+    rec = send(b, talk_id, rec, asks)
+    b.set_result(f"Asked {both(rec)} what matters to them about \u201c{rec['topic']}\u201d.")
     return talk_id
+
+
+def both(rec):
+    return " and ".join(who(rec, p) for p in rec["people"])
+
+
+ASKED = {"views": "what matters to them.", "heard": "what the other needs.", "steps": "for next steps.",
+         "clarify": "about what they proposed."}
+
+
+def result(rec, asks, i):
+    """The one line people see for a run that took person i's answer."""
+    if rec["stage"] == "done":
+        n = len(rec["steps"])
+        return f"Both accepted {n} next step{'s' if n != 1 else ''}."
+    if rec["stage"] == "ended":
+        return f"The talk ended. {rec['outcome']}"
+    asked = [a for a in asks if "i" in a]
+    if not asked:
+        return f"Noted {who(rec, rec['people'][i])}'s answer; waiting for {who(rec, rec['people'][1 - i])}."
+    names = " and ".join(who(rec, rec["people"][a["i"]]) for a in sorted(asked, key=lambda a: a["i"]))
+    if any(a["error"] for a in asked):
+        return f"Asked {names} again: the answer could not be used."
+    if rec["stage"] == "agree":
+        n = len(rec["steps"])
+        return f"Asked {names} to agree to {n} next step{'s' if n != 1 else ''}."
+    return f"Asked {names} {ASKED[rec['stage']]}"
 
 
 def question(rec, i, error=""):
@@ -185,6 +213,7 @@ def send(b, talk_id, rec, asks):
             return saved, None
 
         blocks.update(b, PREFIX + talk_id, keep)
+    return rec
 
 
 def parse_steps(text, rec, today):
@@ -257,6 +286,7 @@ def answer(b, key, text, status, today, agent=None):
     m = KEY.match(key or "")
     if not m:
         print(f"This talk is not waiting on the key {blocks.clean(key, 80)!r}; nothing changed.")
+        b.set_result("Nothing to do: this talk is not waiting on that answer.")
         return
     talk_id, stage, rnd, i = m.group(1), m.group(2), int(m.group(3)), int(m.group(4))
 
@@ -286,8 +316,11 @@ def answer(b, key, text, status, today, agent=None):
     rec, (note, asks) = blocks.update(b, PREFIX + talk_id, change)
     if note:
         print(note)
+        b.set_result("Nothing to do: this talk is not waiting on that answer.")
+        return
     if asks:
-        send(b, talk_id, rec, asks)
+        rec = send(b, talk_id, rec, asks)
+    b.set_result(result(rec, asks, i))
 
 
 def take(asks, rec, i, text, today, agent=None):
