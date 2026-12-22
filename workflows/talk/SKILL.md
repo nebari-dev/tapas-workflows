@@ -2,7 +2,7 @@
 name: talk
 description: Facilitates a talk between two people who disagree, one question at a time, and ends with next steps both accept, each with an owner and a date.
 license: Apache-2.0
-compatibility: Needs Tapas's ask_person and state tools with the answer trigger (or both people at one agent session), and Python through pixi.
+compatibility: Needs Tapas's ask_person and state tools with the answer trigger (or both people at one agent session), a model for the run's agent (pi), and Python through pixi.
 ---
 
 # Talk
@@ -32,17 +32,38 @@ question goes unanswered twice, or after three rounds without agreement.
 All three are being added to Tapas: until they ship, this runs on your machine only, where
 they are stood in for. No connector is needed.
 
+## How a run works
+
+The task `talk` (`python talk.py`) runs once to start the talk and once per answer. The
+stages, the questions, the state and every check are Python. Two steps need judgement, and
+the script hands each to the run's agent: `pi -p` with this file as part of its system
+prompt, no tools at all (`--no-tools --no-mcp`), and its session in `$JAVO_RUN_DIR/agent`,
+which the run's page shows as a chat. In a Tapas run, Tapas's own `pi-setup.mjs` points pi
+at the run's model and MCP first.
+
+1. **Frame the topic** (agent step 1 below) before anyone is asked. A framing that is not
+   one short line starts nothing.
+2. **Where you agree and differ**: when both have said what the other needs, one sentence
+   each, shown at the top of the next-steps question. If the agent is not there, the talk
+   goes on without it: both people's own words are quoted anyway.
+
+A run needs a model for its agent. Tapas does not give job runs one yet (see the
+repository's README): until it does, starting a talk in Tapas stops with "this run has no
+model".
+
 ## Steps (for the agent)
 
 When someone asks you for help with a disagreement:
 
-1. **Frame the topic neutrally.** Ask who the other person is and what it is about. Write
-   the topic in a few words that neither side would object to: "Who covers support over the
-   holidays", not "Bob refuses to cover support". Tell them the other person will read what
-   each writes.
+1. **Frame the topic neutrally.** Write the topic in a few words that neither side would
+   object to: "Who covers support over the holidays", not "Bob refuses to cover support".
+   Keep what it is about; drop blame, adjectives and anyone's conclusion. When someone asks
+   you in a chat, ask who the other person is and what it is about, and tell them the other
+   person will read what each writes.
 2. **Start it.** In Tapas, start the workflow with `person_a`, `person_b` and `topic`. On
-   your machine, run `pixi run talk start --a <person> --b <person> --topic "<topic>"`.
-   The script then asks the questions and moves the talk on as answers come in.
+   your machine, run `pixi run talk start --a <person> --b <person> --topic "<topic>"`
+   (add `--agent` to have your own pi frame it). The script then asks the questions and
+   moves the talk on as answers come in.
 
 When both people are with you in one session instead, facilitate it yourself with the
 same four stages, asking each person in turn, and write the agreed steps as a table at the

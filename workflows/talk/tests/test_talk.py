@@ -15,6 +15,22 @@ DAY = datetime.date(2026, 12, 22)
 A, B = "alice@example.com", "bob@example.com"
 
 
+class FakeAgent:
+    """Stands in for pi: answers each step from a table, and records what it was given."""
+
+    def __init__(self, **answers):
+        self.answers = answers
+        self.calls = []
+
+    def __call__(self, instructions, data):
+        step = "frame" if "topic" in instructions.split(".")[0].lower() else "common"
+        self.calls.append((step, data))
+        answer = self.answers[step]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
 class TalkTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
@@ -131,6 +147,49 @@ class TalkTest(unittest.TestCase):
         for a, b, topic in [(A, A, "x"), (A, "bob!", "x"), (A, B, " ")]:
             with self.assertRaises(ValueError):
                 talk.start(self.b, a, b, topic, DAY)
+
+
+class AgentStepsTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO())
+
+    def test_the_agent_frames_the_topic_neutrally_before_anyone_is_asked(self):
+        agent = FakeAgent(frame={"topic": "Who covers support over the holidays"}, common={})
+        talk.start(self.b, A, B, "Bob refuses to cover support again", DAY, talk_id="t1", agent=agent)
+        self.assertEqual(agent.calls[0], ("frame", {"topic": "Bob refuses to cover support again"}))
+        self.assertIn("\u201cWho covers support over the holidays\u201d", self.b.questions()[0]["question"])
+        self.assertNotIn("refuses", self.b.questions()[0]["question"])
+
+    def test_a_framing_that_is_not_a_short_topic_starts_nothing(self):
+        for bad in [{}, {"topic": ""}, {"topic": "x" * 300}, ["x"]]:
+            with self.assertRaises(ValueError):
+                talk.start(self.b, A, B, "Bob refuses", DAY, agent=FakeAgent(frame=bad, common={}))
+        self.assertEqual(self.b.questions(), [])
+
+    def test_before_next_steps_the_agent_says_where_they_agree_and_differ(self):
+        agent = FakeAgent(frame={"topic": "Support over the holidays"},
+                          common={"agree": "Both want the support queue covered.", "differ": "Who gives up their time."})
+        talk.start(self.b, A, B, "Support", DAY, talk_id="t1", agent=agent)
+        for person, text in [(A, "I need a break."), (B, "Family visit."), (A, "Bob needs time."), (B, "Alice needs rest.")]:
+            key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
+            talk.answer(self.b, key, text, "answered", DAY, agent=agent)
+        step, data = agent.calls[-1]
+        self.assertEqual(step, "common")
+        self.assertEqual(data["views"], {A: "I need a break.", B: "Family visit."})
+        q = self.b.questions()[-1]["question"]
+        self.assertIn("Where you agree: Both want the support queue covered.", q)
+        self.assertIn("Where you differ: Who gives up their time.", q)
+
+    def test_without_the_agent_s_summary_the_talk_still_goes_on(self):
+        agent = FakeAgent(frame={"topic": "Support"}, common=blocks.AgentUnavailable("no model"))
+        talk.start(self.b, A, B, "Support", DAY, talk_id="t1", agent=agent)
+        for person, text in [(A, "a"), (B, "b"), (A, "c"), (B, "d")]:
+            key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
+            talk.answer(self.b, key, text, "answered", DAY, agent=agent)
+        self.assertEqual(self.b.state_get("talk:t1")["stage"], "steps")
+        self.assertNotIn("Where you agree", self.b.questions()[-1]["question"])
 
 
 if __name__ == "__main__":

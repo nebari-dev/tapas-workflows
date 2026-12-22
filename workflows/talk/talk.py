@@ -8,38 +8,54 @@ The talk goes in four stages, each a question to both people through Tapas's ask
 4. agree: do you both accept this list? (accept or change; change starts another round)
 
 It keeps the talk in the workflow's state and runs again on each answer (the `answer`
-trigger). Answers are untrusted: they are cleaned and capped before the other person sees
+trigger). Two steps need judgement and go to the run's agent (pi, with SKILL.md): framing the
+topic neutrally before anyone is asked, and saying where the two agree and differ before
+they propose next steps. Answers are untrusted: they are cleaned and capped before the other person sees
 them, and an answer to a key this talk is not waiting on changes nothing.
 
     pixi run talk                       # in Tapas: start or answer, from the run's inputs
     pixi run talk start --a alice@example.com --b bob@example.com --topic "Who covers support"
+    pixi run talk start ... --agent     # the same, with your own pi framing the topic
     pixi run talk answer --key <key printed> --answer "..."
 """
 
 import argparse
 import datetime
+import pathlib
 import re
 import secrets
 import sys
 
 import blocks
 
+HERE = pathlib.Path(__file__).resolve().parent
 PREFIX = "talk:"
 DUE_DAYS = 3
 MAX_ROUNDS = 3
 MAX_STEPS = 10
 STAGES = ["views", "heard", "steps", "agree"]
 PERSON = re.compile(r"^([^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}|[a-z0-9][a-z0-9._-]{0,63})$")
+FRAME = ("Frame the topic below neutrally, as step 1 of the agent's steps in SKILL.md says, without "
+         "asking anyone anything. End your answer with only this JSON: {\"topic\": \"...\"}, at most 15 words.")
+COMMON = ("Two people have each said what matters to them and what the other needs (below). Without "
+          "taking sides or adding proposals, say in one sentence each where they agree and where they "
+          "differ. End your answer with only this JSON: {\"agree\": \"...\", \"differ\": \"...\"}.")
 KEY = re.compile(r"^([a-z0-9-]{1,40}):(views|heard|steps|agree):([0-9]{1,2}):([01])$")
 
 
-def start(b, person_a, person_b, topic, today, talk_id=None):
+def start(b, person_a, person_b, topic, today, talk_id=None, agent=None):
     people = [str(p).strip().lower() for p in (person_a, person_b)]
     if not all(PERSON.match(p) for p in people) or people[0] == people[1]:
         raise ValueError("a talk is between two different people, each an email address or username")
     topic = blocks.clean(topic, 200).replace("\n", " ")
     if not topic:
         raise ValueError("topic must say what the two disagree about")
+    if agent:
+        framed = agent(FRAME, {"topic": topic})
+        topic = framed.get("topic") if isinstance(framed, dict) else None
+        if not isinstance(topic, str) or not 0 < len(topic) <= 200 or blocks.clean(topic, 200) != topic.strip():
+            raise ValueError("the agent did not frame the topic as one short line")
+        topic = topic.strip()
     talk_id = talk_id or secrets.token_hex(4)
     rec = {"topic": topic, "people": people, "stage": "views", "round": 1, "answers": {},
            "steps": [], "nudged": {}, "outcome": "", "started": today.isoformat()}
@@ -59,7 +75,9 @@ def question(rec, i, error=""):
         text = (f"{other} wrote:\n\n\u201c{said.get(str(1 - i), '')}\u201d\n\nIn your own words: what does {other} "
                 f"need? {other} will read what you write.")
     elif rec["stage"] == "steps":
-        text = (f"What each of you said matters:\n\n{rec['people'][0]}: \u201c{said.get('0', '')}\u201d\n"
+        common = rec.get("common")
+        text = (f"Where you agree: {common['agree']}\nWhere you differ: {common['differ']}\n\n" if common else "")
+        text += (f"What each of you said matters:\n\n{rec['people'][0]}: \u201c{said.get('0', '')}\u201d\n"
                 f"{rec['people'][1]}: \u201c{said.get('1', '')}\u201d\n\nPropose next steps you could both accept, "
                 f"one per line, as: what | owner | YYYY-MM-DD. The owner is {me} or {other}.")
         if rec["steps"]:
@@ -111,7 +129,7 @@ def parse_steps(text, people, today):
     return steps
 
 
-def answer(b, key, text, status, today):
+def answer(b, key, text, status, today, agent=None):
     """Takes one person's answer (status answered, declined or overdue) and moves the talk on."""
     m = KEY.match(key or "")
     rec = b.state_get(PREFIX + m.group(1)) if m else None
@@ -134,11 +152,11 @@ def answer(b, key, text, status, today):
             rec["nudged"][nudge] = True
             ask(b, talk_id, rec, i, today)
     else:
-        take(b, talk_id, rec, i, text, today)
+        take(b, talk_id, rec, i, text, today, agent)
     b.state_set(PREFIX + talk_id, rec)
 
 
-def take(b, talk_id, rec, i, text, today):
+def take(b, talk_id, rec, i, text, today, agent=None):
     stage, got = rec["stage"], rec["answers"][rec["stage"]]
     if stage == "steps":
         try:
@@ -164,8 +182,25 @@ def take(b, talk_id, rec, i, text, today):
         return
     if stage == "steps":
         rec["steps"] = combine(got["0"] + got["1"])
+    if stage == "heard" and agent:
+        rec["common"] = common_ground(rec, agent)
     rec["stage"] = STAGES[STAGES.index(stage) + 1]
     ask_both(b, talk_id, rec, today)
+
+
+def common_ground(rec, agent):
+    """Where the two agree and differ, from the run's agent, or None when it has none: the
+    talk goes on with their own words, which the next question quotes anyway."""
+    said = {k: {rec["people"][int(i)]: v for i, v in rec["answers"].get(k, {}).items()} for k in ("views", "heard")}
+    try:
+        got = agent(COMMON, {"topic": rec["topic"], **said})
+    except (blocks.AgentUnavailable, ValueError) as e:
+        print(f"Going on without the agent's summary: {e}")
+        return None
+    if not isinstance(got, dict):
+        return None
+    common = {k: blocks.clean(got.get(k), 400).replace("\n", " ") for k in ("agree", "differ")}
+    return common if all(common.values()) else None
 
 
 def combine(steps):
@@ -220,9 +255,14 @@ def main(argv):
     ap.add_argument("--key")
     ap.add_argument("--answer", default="")
     ap.add_argument("--status", default="answered", choices=["answered", "declined", "overdue"])
+    ap.add_argument("--agent", action="store_true", help="on your machine: run your own pi for the agent's steps")
     ap.add_argument("--today", type=datetime.date.fromisoformat, default=datetime.date.today())
     args = ap.parse_args(argv)
     mcp, b = blocks.connect()
+    agent = None
+    if blocks.in_tapas() or args.agent:
+        def agent(instructions, data):
+            return blocks.agent(instructions, data, HERE)
     try:
         if args.command is None:  # a Tapas run: its trigger decides
             given = blocks.inputs("person_a", "person_b", "topic", "key", "answer", "status")
@@ -232,10 +272,10 @@ def main(argv):
             else:
                 args.command, args.a, args.b, args.topic = "start", given["person_a"], given["person_b"], given["topic"]
         if args.command == "start":
-            talk_id = start(b, args.a, args.b, args.topic, args.today)
+            talk_id = start(b, args.a, args.b, args.topic, args.today, agent=agent)
             print(f"Started talk {talk_id}.")
         elif args.command == "answer":
-            answer(b, args.key, args.answer, args.status, args.today)
+            answer(b, args.key, args.answer, args.status, args.today, agent=agent)
             talk_id = (KEY.match(args.key or "") or [None, None])[1]
         else:
             talk_id = args.key

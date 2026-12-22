@@ -5,6 +5,10 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
 
 [dependencies]
 python = "==3.13.18"
+# The run's agent for the steps that need judgement (blocks.agent), and node, which runs
+# Tapas's pi-setup.mjs in a run. The same pins as Tapas's own agents environment.
+pi-coding-agent = "==1.4.0"
+nodejs = "==22.23.4"
 
 [tasks]
 # What Tapas runs: start a talk (from the inputs) or take an answer (on the answer trigger).
