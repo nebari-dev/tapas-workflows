@@ -52,9 +52,9 @@ class FolderTest(unittest.TestCase):
     def test_spec_fields(self):
         self.assertTrue(any("task" in e for e in self.errors(workflow__yaml="triggers:\n  - kind: schedule\n")))
         self.assertTrue(any("trigger" in e for e in self.errors(workflow__yaml="task: run\ntriggers: []\n")))
-        self.assertTrue(any("unknown field" in e for e in self.errors(workflow__yaml=SPEC + "TASK: run\n")))
+        self.assertTrue(any("'TASK'" in e for e in self.errors(workflow__yaml=SPEC + "TASK: run\n")))
         self.assertTrue(any("kind" in e for e in self.errors(workflow__yaml="task: run\ntriggers:\n  - kind: webhook\n")))
-        self.assertTrue(any("together" in e for e in self.errors(workflow__yaml="task: run\ntriggers:\n  - kind: schedule\n    cron: '0 8 * * *'\n")))
+        self.assertTrue(any("timeZone" in e for e in self.errors(workflow__yaml="task: run\ntriggers:\n  - kind: schedule\n    cron: '0 8 * * *'\n")))
         self.assertTrue(any("[tasks]" in e for e in self.errors(workflow__yaml="task: other\ntriggers:\n  - kind: schedule\n")))
 
     def test_inputs_and_access(self):
@@ -64,12 +64,24 @@ class FolderTest(unittest.TestCase):
         self.assertTrue(any("inputs[0].type" in e for e in errs))
         self.assertTrue(any("default" in e for e in self.errors(workflow__yaml=SPEC + "inputs:\n  - name: n\n    type: integer\n    default: two\n")))
         access = SPEC + "access:\n  calls: [github__get_me, Bad]\n  rules:\n    - template: max-calls-per-run\n      params: {tool: slack__post, n: 1}\n"
-        errs = self.errors(workflow__yaml=access)
-        self.assertTrue(any("Bad" in e for e in errs))
-        self.assertTrue(any("slack__post" in e for e in errs))
+        self.assertTrue(any("Bad" in e for e in self.errors(workflow__yaml=access)))
+        unlisted = access.replace(", Bad]", "]")
+        self.assertTrue(any("slack__post" in e for e in self.errors(workflow__yaml=unlisted)))
 
-    def test_the_answer_trigger_is_allowed_while_tapas_adds_it(self):
-        self.assertEqual(self.errors(workflow__yaml=SPEC + "  - kind: answer\n"), [])
+    def test_the_answer_trigger_asking_people_and_a_model(self):
+        spec = SPEC + "  - kind: answer\naccess:\n  askPeople: true\nmodel: true\n"
+        self.assertEqual(self.errors(workflow__yaml=spec), [])
+        cron = "task: run\ntriggers:\n  - kind: answer\n    cron: '0 8 * * *'\n    timeZone: UTC\n"
+        self.assertTrue(any("triggers[0]" in e for e in self.errors(workflow__yaml=cron)))
+        self.assertTrue(any("askPeople" in e for e in self.errors(workflow__yaml=SPEC + "access:\n  askPeople: yes please\n")))
+        self.assertTrue(any("model" in e for e in self.errors(workflow__yaml=SPEC + "model: gpt\n")))
+        twice = "task: run\ntriggers:\n  - kind: answer\n  - kind: answer\n"
+        self.assertTrue(any("more than once" in e for e in self.errors(workflow__yaml=twice)))
+
+    def test_trigger_inputs_default_to_empty_text(self):
+        spec = SPEC + "inputs:\n  - {name: key, type: string, default: \"\"}\n"
+        self.assertEqual(self.errors(workflow__yaml=spec), [])
+        self.assertTrue(any("default" in e for e in self.errors(workflow__yaml=SPEC + "inputs:\n  - {name: n, type: integer, default: 7}\n")))
 
     def test_credential_files_and_links_are_refused(self):
         self.assertTrue(any(".env" in e for e in self.errors(**{".env": "A=1"})))

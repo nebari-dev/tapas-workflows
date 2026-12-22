@@ -1,41 +1,29 @@
 """Checks every folder under workflows/ the way Tapas reads a workflow folder.
 
-Tapas publishes no JSON schema for workflow.yaml yet, so this mirrors the rules of its
-"Workflow folder" reference page by hand: SKILL.md front matter, workflow.yaml fields,
-the task in pixi.toml, pixi.lock present, no credential files and no links. The `answer`
-trigger kind is accepted ahead of Tapas (see PENDING_TRIGGERS). Whether pixi.lock is in
-sync with pixi.toml is `pixi lock --check`'s job, in CI.
+workflow.yaml is validated against schemas/workflow.schema.json (Tapas's schema, vendored and
+extended with the fields Tapas's spec adds: the answer trigger, access.askPeople and model),
+then against the rules a schema cannot say (the task is in pixi.toml, each trigger kind and
+input once, a default of the input's type, a rule's tool on the call list). SKILL.md's front
+matter is checked as Tapas reads it, and a folder may hold no credential files or links.
+Whether pixi.lock is in sync with pixi.toml is `pixi lock --check`'s job, in CI.
 
 Usage: python scripts/check.py [folder ...]   (default: every folder under workflows/)
 """
 
 import fnmatch
+import json
 import pathlib
 import re
 import sys
 import tomllib
 import unicodedata
 
+import jsonschema
 import yaml
 
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-TASK = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$")
-PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-CALL = re.compile(r"^[a-z][a-z0-9]{1,30}__[A-Za-z0-9_.-]+$")
 INTEGER = re.compile(r"^-?[0-9]+$")
 NUMBER = re.compile(r"^-?[0-9]+([.][0-9]+)?$")
-TRIGGERS = {"schedule"}
-# Trigger kinds Tapas is adding (feat/workflow-blocks). Accepted here so the workflows that
-# need them can be written now; Tapas refuses them until it ships them.
-PENDING_TRIGGERS = {"answer"}
-TYPES = {"string", "integer", "number", "boolean"}
-FIELDS = {
-    "": {"task", "triggers", "inputs", "access"},
-    "trigger": {"kind", "cron", "timeZone"},
-    "input": {"name", "type", "default", "description"},
-    "access": {"calls", "rules"},
-    "rule": {"template", "params"},
-}
 # Files that usually hold credentials, as Tapas refuses them on publish (and a few more).
 CREDENTIALS = [".env", ".env.*", "*.env", "id_rsa", "id_rsa.*", "id_ed25519", "id_ed25519.*", "id_ecdsa", "id_dsa",
                "*.pem", "*.key", "*.p12", "*.pfx", ".netrc", "_netrc", ".npmrc", ".pypirc", "credentials.json",
@@ -107,14 +95,16 @@ def check_skill(folder, errors):
         errors.append("SKILL.md: description has hidden or control characters")
 
 
-def unknown(obj, kind, where, errors):
-    if not isinstance(obj, dict):
-        errors.append(f"workflow.yaml: {where or 'the file'} must be a mapping")
-        return True
-    for k in obj:
-        if k not in FIELDS[kind]:
-            errors.append(f"workflow.yaml: unknown field {(where + '.' if where else '') + str(k)!r}")
-    return False
+SCHEMA = json.loads((pathlib.Path(__file__).resolve().parents[1] / "schemas" / "workflow.schema.json").read_text())
+VALIDATOR = jsonschema.Draft202012Validator(SCHEMA)
+
+
+def where(path):
+    """A JSON path as workflow.yaml's fields read: triggers[0].kind."""
+    out = ""
+    for part in path:
+        out += f"[{part}]" if isinstance(part, int) else ("." if out else "") + str(part)
+    return out
 
 
 def check_spec(folder, errors):
@@ -123,16 +113,36 @@ def check_spec(folder, errors):
     except yaml.YAMLError as e:
         errors.append(f"workflow.yaml: {' '.join(str(e).split())}")
         return
-    if unknown(spec, "", "", errors):
+    found = sorted(VALIDATOR.iter_errors(spec), key=lambda e: list(map(str, e.absolute_path)))
+    for e in found:
+        errors.append(f"workflow.yaml: {where(e.absolute_path) or 'the file'}: {e.message}")
+    if found:
         return
-    task = spec.get("task")
-    if not isinstance(task, str) or not TASK.match(task):
-        errors.append("workflow.yaml: task is required: a pixi task name (letters, digits, _ . : -, at most 64)")
-    else:
-        check_task(folder, task, errors)
-    check_triggers(spec.get("triggers"), errors)
-    check_inputs(spec.get("inputs") or [], errors)
-    check_access(spec.get("access") or {}, errors)
+    # What the schema cannot say, as Tapas checks it.
+    check_task(folder, spec["task"], errors)
+    kinds = [t["kind"] for t in spec["triggers"]]
+    for i, t in enumerate(spec["triggers"]):
+        if kinds.index(t["kind"]) != i:
+            errors.append(f"workflow.yaml: triggers[{i}].kind {t['kind']!r} is listed more than once")
+        if t.get("cron") and len(t["cron"].split()) != 5:
+            errors.append(f"workflow.yaml: triggers[{i}].cron must have five fields")
+    names = set()
+    for i, item in enumerate(spec.get("inputs", [])):
+        if item["name"] in names:
+            errors.append(f"workflow.yaml: inputs[{i}].name {item['name']!r} is listed more than once")
+        names.add(item["name"])
+        default = item.get("default", "")
+        ok = {"integer": INTEGER.match(default), "number": NUMBER.match(default),
+              "boolean": default in ("true", "false")}.get(item["type"], True)
+        if default and not ok:
+            errors.append(f"workflow.yaml: inputs[{i}].default must be a {item['type']}")
+        if not visible(item.get("description", "")):
+            errors.append(f"workflow.yaml: inputs[{i}].description has hidden or control characters")
+    calls = spec.get("access", {}).get("calls", [])
+    for i, r in enumerate(spec.get("access", {}).get("rules", [])):
+        if r["params"]["tool"] not in calls:
+            errors.append(f"workflow.yaml: access.rules[{i}].params.tool {r['params']['tool']!r} "
+                          "names no call of access.calls")
 
 
 def check_task(folder, task, errors):
@@ -143,79 +153,6 @@ def check_task(folder, task, errors):
         return
     if task not in tasks:
         errors.append(f"pixi.toml: [tasks] has no task {task!r}, the task workflow.yaml runs")
-
-
-def check_triggers(triggers, errors):
-    if not isinstance(triggers, list) or not triggers:
-        errors.append("workflow.yaml: at least one trigger is required")
-        return
-    seen = set()
-    for i, t in enumerate(triggers):
-        at = f"triggers[{i}]"
-        if unknown(t, "trigger", at, errors):
-            continue
-        kind = t.get("kind")
-        if kind not in TRIGGERS | PENDING_TRIGGERS:
-            errors.append(f"workflow.yaml: {at}.kind {kind!r} must be one of {sorted(TRIGGERS | PENDING_TRIGGERS)}")
-        if kind in seen:
-            errors.append(f"workflow.yaml: {at}.kind {kind!r} is listed more than once")
-        seen.add(kind)
-        if bool(t.get("cron")) != bool(t.get("timeZone")):
-            errors.append(f"workflow.yaml: {at}: a suggested cron and timeZone are given together")
-        if t.get("cron") and len(str(t["cron"]).split()) != 5:
-            errors.append(f"workflow.yaml: {at}.cron must have five fields")
-
-
-def check_inputs(items, errors):
-    if not isinstance(items, list) or len(items) > 32:
-        errors.append("workflow.yaml: inputs is a list of at most 32")
-        return
-    names = set()
-    for i, item in enumerate(items):
-        at = f"inputs[{i}]"
-        if unknown(item, "input", at, errors):
-            continue
-        name, kind, default = item.get("name"), item.get("type"), item.get("default")
-        if not isinstance(name, str) or not PARAM.match(name):
-            errors.append(f"workflow.yaml: {at}.name must start with a letter or _ and hold letters, digits and _")
-        if name in names:
-            errors.append(f"workflow.yaml: {at}.name {name!r} is listed more than once")
-        names.add(name)
-        if kind not in TYPES:
-            errors.append(f"workflow.yaml: {at}.type must be one of {sorted(TYPES)}")
-        if default is not None:
-            text = str(default).lower() if isinstance(default, bool) else str(default)
-            ok = {"integer": INTEGER.match(text), "number": NUMBER.match(text),
-                  "boolean": text in ("true", "false")}.get(kind, True)
-            if not ok or len(text) > 1024:
-                errors.append(f"workflow.yaml: {at}.default must be a {kind}")
-        desc = item.get("description", "")
-        if not isinstance(desc, str) or len(desc) > 500 or not visible(desc):
-            errors.append(f"workflow.yaml: {at}.description is visible text of at most 500 characters")
-
-
-def check_access(access, errors):
-    if unknown(access, "access", "access", errors):
-        return
-    calls, rules = access.get("calls") or [], access.get("rules") or []
-    if len(calls) > 16 or len(rules) > 16:
-        errors.append("workflow.yaml: access has at most 16 calls and 16 rules")
-    for i, c in enumerate(calls):
-        if not isinstance(c, str) or not CALL.match(c) or len(c) > 128:
-            errors.append(f"workflow.yaml: access.calls[{i}] {c!r} must be named <connector>__<tool>")
-    if len(set(map(str, calls))) != len(calls):
-        errors.append("workflow.yaml: access.calls lists a call more than once")
-    for i, r in enumerate(rules):
-        at = f"access.rules[{i}]"
-        if unknown(r, "rule", at, errors):
-            continue
-        if not r.get("template"):
-            errors.append(f"workflow.yaml: {at}.template is required")
-        params = r.get("params")
-        if not isinstance(params, dict) or not isinstance(params.get("tool"), str):
-            errors.append(f"workflow.yaml: {at}.params must be a mapping with a tool")
-        elif params["tool"] not in calls:
-            errors.append(f"workflow.yaml: {at}.params.tool {params['tool']!r} names no call of access.calls")
 
 
 def check_folder(folder):
