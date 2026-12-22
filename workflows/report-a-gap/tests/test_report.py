@@ -146,6 +146,21 @@ class RunTest(unittest.TestCase):
                          "Filed your bug report: https://github.com/example-org/widgets/issues/42, and posted it in Slack (C0123ABCD)."}])
         self.assertEqual(len(self.b.questions()), 1)
 
+    def test_each_run_says_what_it_did(self):
+        self.start()
+        self.assertEqual(self.b.result(), "Drafted \u201cExport to CSV drops the last row\u201d; waiting for your approval.")
+        mcp = FakeMCP({"html_url": "https://github.com/example-org/widgets/issues/42"})
+        report.file_approved(self.b, mcp, report.on_answer(self.b, "r1", "file it", "answered"))
+        self.assertEqual(self.b.result(), "Filed https://github.com/example-org/widgets/issues/42 and posted it in Slack (C0123ABCD).")
+        self.start()
+        report.on_answer(self.b, "r1", "cancel", "answered")
+        self.assertEqual(self.b.result(), "Not filed: you chose cancel.")
+        self.start()
+        report.on_answer(self.b, "r1", "", "overdue")
+        self.assertEqual(self.b.result(), "Not filed: the draft was not approved in time.")
+        report.on_answer(self.b, "r9", "file it", "answered")
+        self.assertEqual(self.b.result(), "Nothing to do: no draft is waiting on that answer.")
+
     def test_cancel_decline_or_no_answer_sends_nothing(self):
         for answer, status in [("cancel", "answered"), ("", "declined"), ("", "overdue")]:
             self.start()

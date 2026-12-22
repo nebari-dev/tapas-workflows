@@ -142,6 +142,7 @@ def start(b, agent, text, repo, channel, reporter, today, report_id=None):
         due=(today + datetime.timedelta(days=7)).isoformat(),
         key=report_id,
     )
+    b.set_result(f"Drafted \u201c{i['title']}\u201d; waiting for your approval.")
     return report_id
 
 
@@ -151,10 +152,14 @@ def on_answer(b, key, answer, status):
     draft = b.state_get(f"report:{key}") if RUN_KEY.match(key or "") else None
     if not isinstance(draft, dict):
         print(f"No draft waits on the key {blocks.clean(key, 80)!r}; nothing sent.")
+        b.set_result("Nothing to do: no draft is waiting on that answer.")
         return None
     b.state_delete(f"report:{key}")
     if status != "answered" or blocks.clean(answer, 20).lower() != APPROVE[0]:
         print("Not approved: nothing was filed or posted.")
+        b.set_result("Not filed: you chose cancel." if status == "answered" else
+                     "Not filed: you declined it." if status == "declined" else
+                     "Not filed: the draft was not approved in time.")
         return None
     return draft
 
@@ -165,6 +170,9 @@ def file_approved(b, mcp, draft):
     if url:
         b.tell_person("owner", blocks.clean(f"Filed your {KINDS[draft['kind']][1]}: {url}, and posted it in "
                                             f"Slack ({draft['channel']}).", blocks.QUESTION))
+        b.set_result(f"Filed {url} and posted it in Slack ({draft['channel']}).")
+    else:
+        b.set_result("The issue waits for approval; nothing posted yet.")
     return url
 
 

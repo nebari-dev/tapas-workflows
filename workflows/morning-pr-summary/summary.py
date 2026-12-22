@@ -105,15 +105,25 @@ def search(mcp):
             for s, q in QUERIES.items()}
 
 
-def run(mcp, slack_user, today, send=True):
-    """Searches GitHub, renders the message and, with send, sends it to slack_user."""
+def run(mcp, slack_user, today, send=True, b=None):
+    """Searches GitHub, renders the message and, with send, sends it to slack_user. With b
+    (the building blocks), sets the one line people see for the run."""
     if not MEMBER_ID.match(slack_user or ""):
         raise ValueError("slack_user must be your Slack member ID, such as U0123ABCD "
                          "(Slack: your profile, the three dots, Copy member ID)")
-    text = render(parse(search(mcp)), today)
+    prs = parse(search(mcp))
+    text = render(prs, today)
     if send:
         mcp.call(SEND, {"channel_id": slack_user, "message": text})
+        if b:
+            b.set_result(sent(prs))
     return text
+
+
+def sent(prs):
+    review, mine = len(prs["review"]), len(prs["mine"])
+    return (f"Sent you {review} review request{'s' if review != 1 else ''} and {mine} of your own "
+            f"pull request{'s' if mine != 1 else ''} on Slack.")
 
 
 def main(argv):
@@ -128,7 +138,7 @@ def main(argv):
             text = render(parse(json.load(f)), today)
     else:
         with blocks.MCP() as mcp:
-            text = run(mcp, args.slack_user, today, send=not args.dry_run)
+            text = run(mcp, args.slack_user, today, send=not args.dry_run, b=blocks.connect())
     (blocks.output_dir() / "summary.md").write_text(text + "\n")
     print(text)
     return 0

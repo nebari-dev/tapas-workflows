@@ -1,12 +1,15 @@
 import datetime
+import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
+import blocks  # noqa: E402
 import summary  # noqa: E402
 
 TODAY = datetime.date(2026, 12, 22)
@@ -59,6 +62,12 @@ class RunTest(unittest.TestCase):
         tools = [t for t, _ in mcp.calls]
         self.assertEqual(tools, [summary.SEARCH, summary.SEARCH, summary.SEND])
         self.assertEqual(mcp.calls[-1][1], {"channel_id": "U0123ABCD", "message": text})
+
+    def test_the_run_says_what_it_sent(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO())
+            summary.run(self.fake(), "U0123ABCD", TODAY, b=b)
+            self.assertEqual(b.result(), "Sent you 1 review request and 2 of your own pull requests on Slack.")
 
     def test_dry_run_sends_nothing(self):
         mcp = self.fake()
