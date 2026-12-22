@@ -2,7 +2,7 @@
 name: talk
 description: Facilitates a talk between two people who disagree, one question at a time, and ends with next steps both accept, each with an owner and a date.
 license: Apache-2.0
-compatibility: Needs Tapas's ask_person and state tools with the answer trigger (or both people at one agent session), a model for the run's agent (pi), and Python through pixi.
+compatibility: Needs Tapas's ask_person and state building blocks with the answer trigger (or both people at one agent session), a model for the run's agent (pi), and Python through pixi.
 ---
 
 # Talk
@@ -23,14 +23,18 @@ question goes unanswered twice, or after three rounds without agreement.
 
 ## Tapas building blocks it uses
 
-- **`ask_person`**: each question goes to one of the two, who answers on their Activity
-  page, with a due date three days out (and `accept`/`change` choices at the last stage);
-- **`state_get`, `state_set`**: the talk so far, kept for this installed copy;
+- **`ask_person`** (`POST /api/run/questions`): each question goes to one of the two, by
+  username on the platform (or `owner`), who answers on their Activity page. A short
+  question, the other person's words quoted in its `context`, a due date three days out,
+  and `accept`/`change` choices at the last stage. `access: {askPeople: true}` lets the
+  copy ask people other than its owner;
+- **state** (`/api/run/state`): the talk so far, one key per talk, each write with the
+  revision it read, so two answers that arrive together never undo each other;
 - the **`answer` trigger**: each answer (or decline, or overdue question) runs the task
-  again with the question's key, the answer and its status.
+  again with the inputs `key`, `answer` and `status`;
+- **`model: true`**: the run's agent uses the owner's model.
 
-All three are being added to Tapas: until they ship, this runs on your machine only, where
-they are stood in for. No connector is needed.
+No connector is needed. On your machine the building blocks are stood in for (below).
 
 ## How a run works
 
@@ -47,9 +51,10 @@ at the run's model and MCP first.
    each, shown at the top of the next-steps question. If the agent is not there, the talk
    goes on without it: both people's own words are quoted anyway.
 
-A run needs a model for its agent. Tapas does not give job runs one yet (see the
-repository's README): until it does, starting a talk in Tapas stops with "this run has no
-model".
+`workflow.yaml` declares `model: true`, so an installed copy's runs use its owner's model. Without one
+the run's agent cannot start, and the run stops with "this run has no model".
+
+The two agent steps see what people wrote, so they get no tools at all.
 
 ## Steps (for the agent)
 

@@ -12,6 +12,11 @@ import blocks  # noqa: E402
 import talk  # noqa: E402
 
 DAY = datetime.date(2026, 12, 22)
+
+
+def full(q):
+    """A question as the person sees it: the question, then its context."""
+    return q["question"] + "\n\n" + (q.get("context") or "")
 A, B = "alice@example.com", "bob@example.com"
 
 
@@ -63,8 +68,8 @@ class TalkTest(unittest.TestCase):
 
     def test_start_asks_both_what_matters_and_says_the_other_will_read_it(self):
         self.assertEqual([q["person"] for q in self.asked()], [A, B])
-        self.assertIn("Who covers support over the holidays", self.asked()[0]["question"])
-        self.assertIn("bob@example.com will read", self.asked()[0]["question"])
+        self.assertIn("Who covers support over the holidays", full(self.asked()[0]))
+        self.assertIn("bob@example.com will read", full(self.asked()[0]))
         self.assertEqual(self.asked()[0]["due"], "2026-12-25")
         self.assertEqual(self.state()["stage"], "views")
 
@@ -73,23 +78,23 @@ class TalkTest(unittest.TestCase):
         self.assertEqual(len(self.asked()), 2)
         self.say(B, "I have family visiting and cannot be on call.")
         self.assertEqual(self.state()["stage"], "heard")
-        self.assertIn("I have family visiting", self.last(A)["question"])
-        self.assertIn("I covered last year", self.last(B)["question"])
+        self.assertIn("I have family visiting", full(self.last(A)))
+        self.assertIn("I covered last year", full(self.last(B)))
 
     def test_both_propose_next_steps_with_an_owner_and_a_date(self):
         self.through_views_and_heard()
         self.assertEqual(self.state()["stage"], "steps")
-        self.assertIn("what | owner | YYYY-MM-DD", self.last(A)["question"])
+        self.assertIn("what | owner | YYYY-MM-DD", full(self.last(A)))
         self.say(A, "Ask carol to cover | dave@example.com | 2026-12-23")
-        self.assertIn("owner must be", self.last(A)["question"])
+        self.assertIn("owner must be", full(self.last(A)))
         self.say(A, "Ask carol to cover the first week | alice@example.com | 2026-12-23")
         self.say(B, "Write the on-call handover notes | BOB@example.com | 2026-12-24\nAsk carol to cover the first week | alice@example.com | 2026-12-23")
         self.assertEqual(self.state()["stage"], "agree")
         q = self.last(B)
         self.assertEqual(q["choices"], ["accept", "change"])
-        self.assertIn("1. Ask carol to cover the first week (alice@example.com, by 2026-12-23)", q["question"])
-        self.assertIn("2. Write the on-call handover notes (bob@example.com, by 2026-12-24)", q["question"])
-        self.assertNotIn("3.", q["question"])
+        self.assertIn("1. Ask carol to cover the first week (alice@example.com, by 2026-12-23)", full(q))
+        self.assertIn("2. Write the on-call handover notes (bob@example.com, by 2026-12-24)", full(q))
+        self.assertNotIn("3.", full(q))
 
     def test_it_ends_when_both_accept_the_same_steps(self):
         self.through_steps()
@@ -110,7 +115,7 @@ class TalkTest(unittest.TestCase):
         stale = self.last(A)["key"]
         self.say(B, "change")
         self.assertEqual((self.state()["stage"], self.state()["round"]), ("steps", 2))
-        self.assertIn("not accepted", self.last(A)["question"])
+        self.assertIn("not accepted", full(self.last(A)))
         talk.answer(self.b, stale, "accept", "answered", DAY)
         self.assertEqual(self.state()["stage"], "steps")
 
@@ -159,8 +164,8 @@ class AgentStepsTest(unittest.TestCase):
         agent = FakeAgent(frame={"topic": "Who covers support over the holidays"}, common={})
         talk.start(self.b, A, B, "Bob refuses to cover support again", DAY, talk_id="t1", agent=agent)
         self.assertEqual(agent.calls[0], ("frame", {"topic": "Bob refuses to cover support again"}))
-        self.assertIn("\u201cWho covers support over the holidays\u201d", self.b.questions()[0]["question"])
-        self.assertNotIn("refuses", self.b.questions()[0]["question"])
+        self.assertIn("\u201cWho covers support over the holidays\u201d", full(self.b.questions()[0]))
+        self.assertNotIn("refuses", full(self.b.questions()[0]))
 
     def test_a_framing_that_is_not_a_short_topic_starts_nothing(self):
         for bad in [{}, {"topic": ""}, {"topic": "x" * 300}, ["x"]]:
@@ -178,7 +183,7 @@ class AgentStepsTest(unittest.TestCase):
         step, data = agent.calls[-1]
         self.assertEqual(step, "common")
         self.assertEqual(data["views"], {A: "I need a break.", B: "Family visit."})
-        q = self.b.questions()[-1]["question"]
+        q = full(self.b.questions()[-1])
         self.assertIn("Where you agree: Both want the support queue covered.", q)
         self.assertIn("Where you differ: Who gives up their time.", q)
 
@@ -189,7 +194,7 @@ class AgentStepsTest(unittest.TestCase):
             key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
             talk.answer(self.b, key, text, "answered", DAY, agent=agent)
         self.assertEqual(self.b.state_get("talk:t1")["stage"], "steps")
-        self.assertNotIn("Where you agree", self.b.questions()[-1]["question"])
+        self.assertNotIn("Where you agree", full(self.b.questions()[-1]))
 
 
 if __name__ == "__main__":
