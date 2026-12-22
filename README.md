@@ -17,9 +17,9 @@ None of them is a PowerShift feature of its own. Each folder is three things at 
 | Workflow | What it does | Building blocks | Needs only what PowerShift has today |
 |---|---|---|---|
 | [morning-pr-summary](workflows/morning-pr-summary) | Each weekday morning, one Slack message to you listing your open pull requests and the ones waiting for your review. | schedule, GitHub and Slack connectors | Yes |
-| [report-a-gap](workflows/report-a-gap) | Turns a bug or feature request told in plain words into a GitHub issue that links back to where it was reported, and posts the issue's link in a Slack channel. Nothing goes out until you approve it. | GitHub and Slack connectors, approval of connector writes | Yes |
-| [meeting-follow-ups](workflows/meeting-follow-ups) | After a meeting, reads its Google Meet transcript, records who owes what by when, and asks each owner "is it done?" until it is. | Google Drive connector, `ask_person`, `state_*`, schedule and `answer` triggers | Not yet: needs the building blocks below |
-| [talk](workflows/talk) | Facilitates a talk between two people who disagree, and ends with next steps both accept, each with an owner and a date. | `ask_person`, `state_*`, `answer` trigger | Not yet: needs the building blocks below |
+| [report-a-gap](workflows/report-a-gap) | Turns a bug or feature request told in plain words into a GitHub issue that links back to where it was reported, and posts the issue's link in a Slack channel. Nothing goes out until you approve it. | GitHub and Slack connectors; in a chat, approval of connector writes; in a run, the run's agent, `ask_person`, `state_*`, `answer` trigger | In a chat, yes. As a run, not yet: needs the building blocks and a model for runs, below |
+| [meeting-follow-ups](workflows/meeting-follow-ups) | After a meeting, reads its Google Meet transcript, records who owes what by when, and asks each owner "is it done?" until it is. | the run's agent, Google Drive and Calendar connectors, `ask_person`, `state_*`, schedule and `answer` triggers | Not yet: needs the building blocks and a model for runs, below |
+| [talk](workflows/talk) | Facilitates a talk between two people who disagree, and ends with next steps both accept, each with an owner and a date. | the run's agent, `ask_person`, `state_*`, `answer` trigger | Not yet: needs the building blocks and a model for runs, below |
 
 ## What a workflow folder holds
 
@@ -29,23 +29,31 @@ None of them is a PowerShift feature of its own. Each folder is three things at 
 | `workflow.yaml` | What PowerShift runs: the pixi `task`, its `triggers`, the `inputs` a person fills in, and the connector calls it needs (`access`). See Tapas's [workflow folder reference](https://github.com/nebari-dev/tapas/blob/main/site/src/content/docs/reference/workflow-folder.md). |
 | `pixi.toml`, `pixi.lock` | The task and its environment, every package pinned. |
 | `*.py`, `tests/`, `examples/`, `fixtures/` | The workflow's code, its tests and sample data. |
-| `blocks.py` | A small MCP client (Python standard library only) for the connector tools and PowerShift's own tools, plus a local stand-in for them. The same in every folder: the original is [`shared/blocks.py`](shared/blocks.py). |
+| `blocks.py` | A small MCP client (Python standard library only) for the connector tools and PowerShift's own tools, a local stand-in for them, and `agent()`, which runs the run's agent for one step. The same in every folder: the original is [`shared/blocks.py`](shared/blocks.py). |
 
 How the work is split:
 
-- **Judgement goes to the agent.** Reading a transcript for action items, drafting an issue with
-  someone, framing a disagreement neutrally: these are steps in `SKILL.md` for the agent that runs
-  the workflow. No workflow makes its own model calls.
+- **Judgement goes to the run's agent.** Reading a transcript for action items, drafting an issue,
+  framing a disagreement neutrally: these are steps in `SKILL.md`. In a run, the workflow's task
+  hands each such step to [pi](https://github.com/earendil-works/pi) (`blocks.agent`): `pi -p` with
+  `SKILL.md` appended to its system prompt (`--append-system-prompt`), the step's instructions and
+  its data marked as untrusted, the fewest tools the step needs (none at all, or only the run's MCP
+  tools: never a shell or files), and its session in `$JAVO_RUN_DIR/agent`, which the run's page
+  shows as a chat. The agent answers with JSON; the script checks it before anything uses it. No
+  workflow calls a model API itself.
 - **Everything else is a script.** Checking what the agent or a person wrote, calling connectors,
-  asking people, keeping state: plain Python that the tests cover and that runs the same on your
-  machine and in PowerShift.
+  asking people, keeping state, limits: plain Python that the tests cover and that runs the same on
+  your machine and in PowerShift.
 - **Every answer and connector result is untrusted.** Scripts clean and cap text before anyone sees
   it, escape Slack messages so they cannot ping a channel or add links, accept only the links they
   expect, and ignore answers to questions they did not ask.
 
 In a PowerShift run, the scripts reach tools through the agent helper at `http://127.0.0.1:7690/mcp`,
 which adds the person's credentials itself: no workflow holds a token. Each run's inputs arrive as
-`JAVO_PARAM_<NAME>` variables.
+`JAVO_PARAM_<NAME>` variables. Before pi starts, `blocks.agent` runs PowerShift's own `pi-setup.mjs`
+(from the pod's platform files, `/opt/javo/agents`) with `PI_CODING_AGENT_DIR` in the run folder, so
+pi gets the run's model and the run's MCP and nothing of the person's own pi setup is touched. On
+your machine, pi uses your own pi setup.
 
 ## Import a workflow into PowerShift
 
@@ -78,8 +86,9 @@ pixi run test
 
 Each `SKILL.md` has a "Try it on your machine" or "Run it" section. Off PowerShift, `ask_person` and
 the state tools are stood in for: state goes to `.local/state.json`, questions are printed with
-their keys, and you play each person's part with the workflow's `answer` command. To run against a
-real MCP endpoint instead, set `TAPAS_MCP_URL`.
+their keys, and you play each person's part with the workflow's `answer` command. Agent steps run
+your own pi (`pixi run talk start ... --agent`), signed in to your own model provider. To run
+against a real MCP endpoint instead, set `TAPAS_MCP_URL`.
 
 To use one as a skill in Claude Code, copy or link its folder into `.claude/skills/` and connect the
 MCP servers its `compatibility` line names.
@@ -120,12 +129,14 @@ Dependencies are pinned exactly and checked before they are added (supply chain)
 |---|---|---|
 | Python (conda-forge), every workflow | `==3.13.18` | OSV has no conda-forge ecosystem, so the conda-forge builds (Python and the C libraries it brings) are not covered by an OSV query; pixi.lock pins each by hash. |
 | PyYAML (conda-forge), the checker only | `==6.0.3` | OSV, PyPI `pyyaml` 6.0.3: no known vulnerabilities. Released 2025-09-25 by the YAML project (github.com/yaml/pyyaml). |
+| pi-coding-agent (conda-forge), talk, meeting-follow-ups, report-a-gap | `==1.4.0` | The version PowerShift's own agents environment pins. OSV, npm `@earendil-works/pi-coding-agent` 1.4.0: no known vulnerabilities; npm maintainers mitsuhiko, badlogic, rwachtler, repository github.com/earendil-works/pi. The conda-forge feedstock (recipe maintainers xhochy, moritzwilksch, janjagusch) builds it from the npm tarball, checked by sha256; the package has no link scripts. |
+| Node.js (conda-forge), the same three | `==22.23.4` | The version PowerShift's own agents environment pins; it runs PowerShift's `pi-setup.mjs` and pi. OSV has no conda-forge ecosystem. |
 | pixi, in CI | `v0.73.0` | Released 2026-07-15 by prefix.dev. |
 | `actions/checkout` | `v7.0.1`, full commit SHA | OSV (GitHub Actions): no known vulnerabilities. |
 | `prefix-dev/setup-pixi` | `v0.11.3`, full commit SHA | OSV (GitHub Actions): no known vulnerabilities. |
 
 The workflows need no Python package beyond the standard library: the MCP client and the tests use
-only what comes with Python.
+only what comes with Python. The tests stand in for pi, so they run without a model.
 
 ## Choices made
 
@@ -140,14 +151,21 @@ only what comes with Python.
 - **morning-pr-summary** searches with `@me`, so it needs no GitHub username, and sends to your own
   Slack member ID only (one message per run, a `max-calls-per-run` rule).
 - **report-a-gap**: "link back" is a link in the issue to where the gap was reported (the `link`
-  field); the Slack post links to the issue. In a PowerShift chat, each write waits for approval, so
-  the agent finds the filed issue's address before posting. A run started with the text filled in
-  files and posts directly: the person wrote the text and started it.
+  field, which a chat fills in; a run credits the reporter and PowerShift); the Slack post links to
+  the issue. In a PowerShift chat, each write waits for approval, so the agent finds the filed
+  issue's address before posting. A run cannot wait on a write's approval, so it asks the person who
+  installed it to approve the exact draft (`ask_person`) and files only on `file it`.
+- **meeting-follow-ups** looks for new transcripts on every scheduled run, so follow-ups start
+  without anyone asking. An owner the agent cannot match to an email address becomes the person who
+  installed the workflow, with the name at the start of the item.
+- **talk**: the agent frames the topic before anyone is asked (a framing that is not one short line
+  stops the start), and before next steps says where the two agree and differ; if that second step
+  fails, the talk goes on with the two people's own words.
 - **meeting-follow-ups** asks nobody before an item's due date; `not yet` asks again two days later,
   an overdue question is asked again at the next daily run, a decline stops, and asking stops after
   ten times.
 - **Inputs without a default** must be filled in when installing. report-a-gap and talk take each
-  report or talk as inputs (title and details, or the two people and the topic): fill in the first at
+  report or talk as inputs (the report, or the two people and the topic): fill in the first at
   install, then start a run with other values from the browser for the next one.
 - **talk** asks four questions of each person (what matters, what the other needs, next steps,
   agree), at most three rounds, one reminder per unanswered question; owners of next steps are the
@@ -155,7 +173,17 @@ only what comes with Python.
 
 ## Waiting on PowerShift
 
-`talk` and `meeting-follow-ups` are written against building blocks being added to PowerShift. The
+**A model for job runs.** A workflow's agent steps need a model in the run, and PowerShift gives
+job runs none yet. Checked on PowerShift's main branch: the run's agent helper is started without a
+model address, and the run gets no `JAVO_AGENT_MODE`, `JAVO_AGENT_MODEL` or `JAVO_AGENT_BASE_URL`;
+with only `JAVO_MCP_URL`, PowerShift's `pi-setup.mjs` writes pi's `mcp.json` (the run's MCP) but no
+`models.json`, so `blocks.agent` stops with "this run has no model". pi itself is not missing: job
+templates do not have it, but each workflow brings pi and Node.js in its own `pixi.lock`, and
+`pi-setup.mjs` is in every pod's platform files. Also, a run gets the agent helper (and so any MCP)
+only when its job has approved connector calls; `talk` asks for none.
+
+**Building blocks.** `talk`, `meeting-follow-ups` and report-a-gap's runs are written against
+building blocks being added to PowerShift. The
 names and arguments below are what this repository assumes until PowerShift publishes them; they are
 all in [`shared/blocks.py`](shared/blocks.py) (the class `TapasBlocks`) and the workflows'
 `workflow.yaml`, so aligning them is a small change:
