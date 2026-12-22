@@ -1,0 +1,18 @@
+task: summary
+triggers:
+  - kind: schedule
+    cron: "0 8 * * 1-5"      # a suggestion: pick your own time and time zone when you install
+    timeZone: Europe/London
+inputs:
+  - name: slack_user
+    type: string
+    description: Your Slack member ID, such as U0123ABCD (in Slack, your profile, the three dots, Copy member ID). The summary is sent to you only.
+access:
+  calls:
+    - github__search_pull_requests
+    - slack__slack_send_message
+  rules:
+    - template: max-calls-per-run
+      params: {tool: github__search_pull_requests, n: 2}
+    - template: max-calls-per-run
+      params: {tool: slack__slack_send_message, n: 1}

@@ -1,0 +1,47 @@
+{
+  "review": {
+    "total_count": 1,
+    "items": [
+      {
+        "number": 7,
+        "title": "Fix the login form",
+        "html_url": "https://github.com/example-org/widgets/pull/7",
+        "repository_url": "https://api.github.com/repos/example-org/widgets",
+        "user": {"login": "bob"},
+        "updated_at": "2026-12-20T09:15:00Z",
+        "draft": false
+      }
+    ]
+  },
+  "mine": {
+    "total_count": 3,
+    "items": [
+      {
+        "number": 12,
+        "title": "<!channel> add caching",
+        "html_url": "https://github.com/example-org/widgets/pull/12",
+        "repository_url": "https://api.github.com/repos/example-org/widgets",
+        "user": {"login": "alice"},
+        "updated_at": "2026-12-22T07:30:00Z",
+        "draft": true
+      },
+      {
+        "number": 3,
+        "title": "Docs: explain the setup",
+        "html_url": "https://github.com/example-org/docs/pull/3",
+        "repository_url": "https://api.github.com/repos/example-org/docs",
+        "user": {"login": "alice"},
+        "updated_at": "2026-12-01T12:00:00Z",
+        "draft": false
+      },
+      {
+        "number": 99,
+        "title": "Not a GitHub link",
+        "html_url": "https://evil.example.com/pull/99",
+        "repository_url": "https://api.github.com/repos/example-org/widgets",
+        "user": {"login": "alice"},
+        "updated_at": "2026-12-22T07:30:00Z"
+      }
+    ]
+  }
+}

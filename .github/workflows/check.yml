@@ -1,0 +1,35 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.73.0
+          frozen: true
+          cache: true
+      - name: Validate every workflow folder
+        run: pixi run --frozen check
+      - name: Test the checker and the shared building blocks
+        run: pixi run --frozen test
+      - name: Lock files in sync, and each workflow's tests
+        run: |
+          for dir in workflows/*/; do
+            echo "::group::$dir"
+            pixi lock --check --manifest-path "$dir/pixi.toml"
+            pixi run --frozen --manifest-path "$dir/pixi.toml" test
+            echo "::endgroup::"
+          done
