@@ -3,10 +3,25 @@ triggers:
   - kind: schedule           # each weekday: ask owners whose items are due, then look for new transcripts
     cron: "0 9 * * 1-5"      # a suggestion: pick your own time and time zone when you install
     timeZone: Europe/London
-  - kind: answer             # Tapas building block (in progress): runs again when an owner answers
+  - kind: answer             # runs again when an owner answers
+inputs:
+  - name: key
+    type: string
+    default: ""
+    description: Set by the answer trigger, the key of the question answered.
+  - name: answer
+    type: string
+    default: ""
+    description: Set by the answer trigger, the owner's answer.
+  - name: status
+    type: string
+    default: ""
+    description: Set by the answer trigger, answered, declined or overdue.
 access:
   calls:
     - gdrive__search_files          # the run's agent: find new Meet transcripts
     - gdrive__read_file_content     # and read them
-    - gcalendar__search_events      # the meeting's invite, for the owners' email addresses
+    - gcalendar__search_events      # the meeting's invite, for the owners' usernames
     - gcalendar__get_event
+  askPeople: true                   # it asks each item's owner
+model: true                         # reading transcripts is a pi step, on your model

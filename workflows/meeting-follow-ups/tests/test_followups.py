@@ -47,8 +47,8 @@ class FollowUpsTest(unittest.TestCase):
         self.assertEqual(q[0]["choices"], ["done", "not yet"])
         self.assertEqual(q[0]["key"], "weekly-sync-1:0")
         self.assertEqual(q[0]["due"], "2026-12-25")
-        self.assertIn("Send the draft budget to alice", q[0]["question"])
-        self.assertIn("Is it done?", q[0]["question"])
+        self.assertEqual(q[0]["question"], "Is this done: Send the draft budget to alice?")
+        self.assertIn("Weekly sync", q[0]["context"])
 
     def test_done_closes_the_item(self):
         self.start()
@@ -119,6 +119,49 @@ class FollowUpsTest(unittest.TestCase):
         self.assertIn("## Weekly sync", text)
         self.assertIn("| Send the draft budget to alice | bob@example.com | 2026-12-23 | done 2026-12-23 |", text)
         self.assertIn("| Book the room for the offsite | carol@example.com | 2026-12-28 | open |", text)
+
+
+class Refusing(blocks.LocalBlocks):
+    """Local blocks where Tapas cannot ask some people (an unknown username, too many open questions)."""
+
+    refuse = set()
+
+    def ask_person(self, person, question, **kw):
+        if person in self.refuse:
+            raise blocks.ToolError(f"POST /api/run/questions: HTTP 422: cannot ask {person}")
+        return super().ask_person(person, question, **kw)
+
+
+class AskingTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = Refusing(d.name, out=io.StringIO())
+        followups.start(self.b, "Weekly sync", ITEMS, DAY, meeting_id="w1")
+
+    def test_someone_the_platform_cannot_ask_is_asked_about_through_the_owner(self):
+        self.b.refuse = {"bob@example.com"}
+        followups.nudge(self.b, days(1))
+        q = self.b.questions()[0]
+        self.assertEqual((q["person"], q["key"]), ("owner", "w1:0"))
+        self.assertIn("could not ask bob@example.com", q["context"])
+
+    def test_when_nobody_can_be_asked_a_later_run_tries_again(self):
+        self.b.refuse = {"bob@example.com", "owner"}
+        followups.nudge(self.b, days(1))
+        self.assertFalse(self.b.state_get("meeting:w1")["items"][0]["pending"])
+        self.b.refuse = set()
+        followups.nudge(self.b, days(2))
+        self.assertEqual(self.b.questions()[0]["person"], "bob@example.com")
+
+    def test_a_meeting_with_every_item_closed_is_forgotten_after_a_while(self):
+        followups.nudge(self.b, days(6))
+        for n in (0, 1):
+            followups.answer(self.b, f"w1:{n}", "done", "answered", days(6))
+        followups.nudge(self.b, days(followups.KEEP_DAYS))
+        self.assertEqual(self.b.state_list(followups.PREFIX), ["meeting:w1"])
+        followups.nudge(self.b, days(followups.KEEP_DAYS + 1))
+        self.assertEqual(self.b.state_list(followups.PREFIX), [])
 
 
 class ScanTest(unittest.TestCase):

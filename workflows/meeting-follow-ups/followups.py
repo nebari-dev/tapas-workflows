@@ -4,8 +4,10 @@ Reading transcripts for action items needs judgement: the run's agent (pi, with 
 only the run's MCP tools) finds the Google Meet transcripts that are new since the last run
 and pulls out their items. This script checks the items, keeps them in the workflow's state
 and does the asking, with Tapas's building blocks: ask_person, state_* and the `answer`
-trigger. Answers are untrusted: only "done" closes an
-item, and keys that name no question this workflow asked change nothing.
+trigger. Answers are untrusted: only "done" closes an item, and keys that name no question
+this workflow asked change nothing. Every write carries the revision it read, so runs that
+overlap (two answers at once) never undo each other, and a question goes out only once the
+state that expects its answer is saved.
 
     pixi run follow-ups                      # in Tapas: an answer (answer trigger), else nudge and scan
     pixi run follow-ups start --meeting "Weekly sync" --items examples/items.json
@@ -28,19 +30,21 @@ HERE = pathlib.Path(__file__).resolve().parent
 PREFIX = "meeting:"
 SCAN = "scan"
 SEEN = 500       # transcripts remembered as read
+KEEP_DAYS = 30   # a meeting whose items are all closed is forgotten this long after it was recorded
+ASK_DAYS = 2     # days an owner has to answer, and days between "not yet" and asking again
+MAX_ASKS = 10    # then stop asking and leave the item for a person to chase
+CHOICES = ["done", "not yet"]
+CLOSED = {"done", "declined", "stopped"}
+FIELDS = {"owner", "what", "due"}
 FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+# A username on the platform (some platforms use email addresses), or owner.
+OWNER = re.compile(r"^([^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}|[a-z0-9][a-z0-9._-]{0,63})$")
+KEY = re.compile(r"^([a-z0-9-]{1,60}):([0-9]{1,3})$")
 FIND = ("Find the Google Meet transcripts in Drive created since the date below that are not in "
         "`seen`, and pull out the action items of each, as steps 1 and 2 of the agent's steps in "
         "SKILL.md say, without asking anyone anything. End your answer with only this JSON: "
         "[{\"file_id\": \"...\", \"meeting\": \"...\", \"items\": [{\"owner\": \"...\", "
         "\"what\": \"...\", \"due\": \"YYYY-MM-DD\"}]}], or [] when there are none.")
-ASK_DAYS = 2      # days an owner has to answer, and days between "not yet" and asking again
-MAX_ASKS = 10     # then stop asking and leave the item for a person to chase
-CHOICES = ["done", "not yet"]
-FIELDS = {"owner", "what", "due"}
-EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}$")
-USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-KEY = re.compile(r"^([a-z0-9-]{1,60}):([0-9]{1,3})$")
 
 
 def check_items(items):
@@ -53,8 +57,8 @@ def check_items(items):
         if not isinstance(item, dict) or set(item) != FIELDS:
             raise ValueError(f"{at} must have exactly owner, what and due")
         owner = str(item["owner"]).strip().lower()
-        if not (EMAIL.match(owner) or USERNAME.match(owner)):
-            raise ValueError(f"{at}.owner must be the person's email or username (or owner)")
+        if not OWNER.match(owner):
+            raise ValueError(f"{at}.owner must be the person's username on the platform (or owner)")
         what = blocks.clean(item["what"], 300).replace("\n", " ")
         if not what:
             raise ValueError(f"{at}.what must say what is owed")
@@ -73,57 +77,106 @@ def start(b, meeting, items, today, meeting_id=None):
     checked = check_items(items)
     slug = re.sub(r"[^a-z0-9]+", "-", meeting.lower()).strip("-")[:40] or "meeting"
     meeting_id = meeting_id or f"{slug}-{secrets.token_hex(3)}"
-    b.state_set(PREFIX + meeting_id, {"meeting": meeting, "recorded": today.isoformat(), "items": checked})
+    b.state_set(PREFIX + meeting_id, {"meeting": meeting, "recorded": today.isoformat(), "items": checked}, rev=0)
     return meeting_id
 
 
+def due_question(rec, item):
+    return (f"Is this done: {item['what']}?",
+            f"From the meeting “{rec['meeting']}”, due {item['due']}. If not yet, you will be asked "
+            f"again in {ASK_DAYS} days.")
+
+
 def nudge(b, today):
-    """Asks every owner whose item is due and has no question waiting."""
+    """Asks every owner whose item is due and has no question waiting. Each meeting is
+    claimed first (its items marked as asked, written with its revision), then asked."""
     for state_key in b.state_list(PREFIX):
-        rec = b.state_get(state_key)
-        if not isinstance(rec, dict):
+        meeting_id = state_key[len(PREFIX):]
+
+        def claim(rec):
+            asks = []
+            if not isinstance(rec, dict):
+                return None, asks
+            if all(i["status"] in CLOSED for i in rec["items"]) and \
+                    today > datetime.date.fromisoformat(rec["recorded"]) + datetime.timedelta(days=KEEP_DAYS):
+                return None, "forget"
+            for n, item in enumerate(rec["items"]):
+                if item["status"] != "open" or item["pending"] or today < datetime.date.fromisoformat(item["next_ask"]):
+                    continue
+                item["asked"] += 1
+                item["pending"] = True
+                q, context = due_question(rec, item)
+                asks.append((n, {"person": item["owner"], "question": q, "context": context, "choices": CHOICES,
+                                 "due": (today + datetime.timedelta(days=ASK_DAYS)).isoformat(),
+                                 "key": f"{meeting_id}:{n}"}))
+            return (rec if asks else None), asks
+
+        _, asks = blocks.update(b, state_key, claim)
+        if asks == "forget":
+            b.state_delete(state_key)
             continue
-        changed = False
-        for n, item in enumerate(rec.get("items", [])):
-            if item["status"] != "open" or item["pending"] or today < datetime.date.fromisoformat(item["next_ask"]):
-                continue
-            b.ask_person(
-                item["owner"],
-                f"From the meeting “{rec['meeting']}”: {item['what']} (due {item['due']}). Is it done?",
-                choices=CHOICES,
-                due=(today + datetime.timedelta(days=ASK_DAYS)).isoformat(),
-                key=f"{state_key[len(PREFIX):]}:{n}",
-            )
-            item["asked"] += 1
-            item["pending"] = True
-            changed = True
-        if changed:
-            b.state_set(state_key, rec)
+        for n, a in asks:
+            send(b, state_key, n, a)
+
+
+def send(b, state_key, n, a):
+    """Asks one owner. Someone the platform cannot ask (no such username, or too many open
+    questions) is asked about through the workflow's owner instead; if that fails too, the
+    item is no longer marked as asked, so a later run tries again."""
+    try:
+        b.ask_person(**a)
+        return
+    except blocks.ToolError as e:
+        why = str(e)
+    if a["person"] != "owner":
+        try:
+            b.ask_person(**{**a, "person": "owner",
+                            "context": blocks.clean(f"PowerShift could not ask {a['person']}: {why}\n\n{a['context']}",
+                                                    blocks.CONTEXT)})
+            return
+        except blocks.ToolError as e:
+            why = str(e)
+    print(f"Could not ask about {state_key} item {n}: {why}")
+
+    def unclaim(rec):
+        if not isinstance(rec, dict) or n >= len(rec["items"]):
+            return None, None
+        rec["items"][n]["pending"] = False
+        return rec, None
+
+    blocks.update(b, state_key, unclaim)
 
 
 def answer(b, key, text, status, today):
     """Records an owner's answer (status answered, declined or overdue) to a question asked."""
     m = KEY.match(key or "")
-    rec = b.state_get(PREFIX + m.group(1)) if m else None
-    if not isinstance(rec, dict) or int(m.group(2)) >= len(rec.get("items", [])):
+    if not m:
         print(f"No question of this workflow has the key {blocks.clean(key, 80)!r}; nothing changed.")
         return
-    item = rec["items"][int(m.group(2))]
-    if item["status"] != "open" or not item["pending"]:
-        print("That question was already answered; nothing changed.")
-        return
-    item["pending"] = False
-    word = blocks.clean(text, 50).lower()
-    if status == "answered" and word == "done":
-        item["status"], item["done_on"] = "done", today.isoformat()
-    elif status == "declined":
-        item["status"] = "declined"
-    elif item["asked"] >= MAX_ASKS:
-        item["status"] = "stopped"
-    else:
-        wait = 0 if status == "overdue" else ASK_DAYS
-        item["next_ask"] = (today + datetime.timedelta(days=wait)).isoformat()
-    b.state_set(PREFIX + m.group(1), rec)
+    n = int(m.group(2))
+
+    def change(rec):
+        if not isinstance(rec, dict) or n >= len(rec.get("items", [])):
+            return None, f"No question of this workflow has the key {key!r}; nothing changed."
+        item = rec["items"][n]
+        if item["status"] != "open" or not item["pending"]:
+            return None, "That question was already answered; nothing changed."
+        item["pending"] = False
+        word = blocks.clean(text, 50).lower()
+        if status == "answered" and word == "done":
+            item["status"], item["done_on"] = "done", today.isoformat()
+        elif status == "declined":
+            item["status"] = "declined"
+        elif item["asked"] >= MAX_ASKS:
+            item["status"] = "stopped"
+        else:
+            wait = 0 if status == "overdue" else ASK_DAYS
+            item["next_ask"] = (today + datetime.timedelta(days=wait)).isoformat()
+        return rec, ""
+
+    _, note = blocks.update(b, PREFIX + m.group(1), change)
+    if note:
+        print(note)
 
 
 def scan(b, agent, today):
@@ -135,16 +188,22 @@ def scan(b, agent, today):
     found = agent(FIND, {"since": since, "seen": list(seen)})
     if not isinstance(found, list) or not all(isinstance(m, dict) for m in found):
         raise ValueError("the agent's answer is not a list of transcripts")
-    for m in found:
-        file_id = str(m.get("file_id", ""))
-        if not FILE_ID.match(file_id) or file_id in seen:
-            continue
-        seen.append(file_id)
+    wanted = [m for m in found if FILE_ID.match(str(m.get("file_id", "")))]
+
+    def mark(state):
+        seen = [f for f in (state or {}).get("seen", []) if isinstance(f, str)]
+        new = []
+        for m in wanted:
+            if m["file_id"] not in seen and all(m["file_id"] != x["file_id"] for x in new):
+                new.append(m)
+        return {"since": today.isoformat(), "seen": (seen + [m["file_id"] for m in new])[-SEEN:]}, new
+
+    _, new = blocks.update(b, SCAN, mark)
+    for m in new:
         try:
             print(f"Recorded {start(b, m.get('meeting'), m.get('items'), today)}.")
         except ValueError as e:
-            print(f"Transcript {file_id}: its items were not recorded: {e}")
-    b.state_set(SCAN, {"since": today.isoformat(), "seen": seen[-SEEN:]})
+            print(f"Transcript {m['file_id']}: its items were not recorded: {e}")
 
 
 def run(b, agent, today):
@@ -180,33 +239,27 @@ def main(argv):
     ap.add_argument("--status", default="answered", choices=["answered", "declined", "overdue"])
     ap.add_argument("--today", type=datetime.date.fromisoformat, default=datetime.date.today())
     args = ap.parse_args(argv)
-    mcp, b = blocks.connect()
-    try:
-        command = args.command
-        if command is None:  # a Tapas run: an answer (the answer trigger) or the schedule
-            given = blocks.inputs("key", "answer", "status")
-            if given["key"]:
-                command, args.key, args.answer, args.status = "answer", given["key"], given["answer"], given["status"]
-            else:
-                command = "run"
-        elif command == "start":
-            with open(args.items) as f:
-                items = json.load(f)
-        if command == "start":
-            print(f"Recorded as {start(b, args.meeting, items, args.today)}.")
-            nudge(b, args.today)
-        elif command == "answer":
-            answer(b, args.key, args.answer, args.status or "answered", args.today)
-        elif command == "nudge":
-            nudge(b, args.today)
-        elif command == "run":
-            run(b, lambda instructions, data: blocks.agent(instructions, data, HERE, tools="mcp"), args.today)
-        text = report(b)
-        (blocks.output_dir() / "follow-ups.md").write_text(text + "\n")
-        print(text)
-    finally:
-        if mcp:
-            mcp.close()
+    b = blocks.connect()
+    command = args.command
+    if command is None:  # a Tapas run: an answer (the answer trigger), else the schedule or a start
+        given = blocks.inputs("key", "answer", "status")
+        if given["key"]:
+            command, args.key, args.answer, args.status = "answer", given["key"], given["answer"], given["status"]
+        else:
+            command = "run"
+    if command == "start":
+        with open(args.items) as f:
+            print(f"Recorded as {start(b, args.meeting, json.load(f), args.today)}.")
+        nudge(b, args.today)
+    elif command == "answer":
+        answer(b, args.key, args.answer, args.status or "answered", args.today)
+    elif command == "nudge":
+        nudge(b, args.today)
+    elif command == "run":
+        run(b, lambda instructions, data: blocks.agent(instructions, data, HERE, tools="mcp"), args.today)
+    text = report(b)
+    (blocks.output_dir() / "follow-ups.md").write_text(text + "\n")
+    print(text)
     return 0
 
 
