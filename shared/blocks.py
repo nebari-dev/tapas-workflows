@@ -3,8 +3,9 @@
 A Tapas run reaches everything through its agent helper at http://127.0.0.1:7690, which adds
 the run's credentials itself: a script never holds a token.
 
-- TapasBlocks: asking people and the workflow's state, through the run's own API routes
-  (/api/run/questions, /api/run/state). They work whether or not connectors are on.
+- TapasBlocks: asking people, telling them one line (nothing to answer) and the workflow's
+  state, through the run's own API routes (/api/run/questions, /api/run/notices,
+  /api/run/state). They work whether or not connectors are on.
 - MCP: the person's connector tools (<connector>__<tool>) at /mcp, a small client for them.
 - agent: one non-interactive pi step, for what needs judgement.
 
@@ -55,6 +56,24 @@ def check_question(question, context, choices, key):
         raise ValueError(f"a question has at most {CHOICES} choices of 1 to {CHOICE} characters")
     if key and len(key) > KEY:
         raise ValueError(f"a question's key is at most {KEY} characters")
+
+
+def check_notice(text, link):
+    """ValueError for a notice Tapas would refuse: one line of words, a path of the platform."""
+    if not text or len(text) > QUESTION or "\n" in text or "\r" in text:
+        raise ValueError(f"a notice is one line of 1 to {QUESTION} characters")
+    if link and (not link.startswith("/") or link.startswith("//") or len(link) > 500 or " " in link):
+        raise ValueError("a notice's link is a path inside the platform, such as /files/view?path=notes/a.md")
+
+
+def file_link(path):
+    """The platform's link to a file of the home (its file view), or None for one outside it."""
+    home = pathlib.Path(os.environ.get("HOME") or "/home/user")
+    try:
+        rel = pathlib.Path(path).resolve().relative_to(home.resolve()).as_posix()
+    except ValueError:
+        return None
+    return f"/files/view?path={rel}" if re.fullmatch(r"[A-Za-z0-9._/-]+", rel) else None
 
 
 def check_key(key):
@@ -244,6 +263,14 @@ class TapasBlocks:
                 body[name] = value
         return self._call("POST", "/api/run/questions", body)
 
+    def tell_person(self, person, text, link=None):
+        """Tells a person one line, on their Activity page, with nothing to answer."""
+        check_notice(text, link)
+        body = {"person": person, "text": text}
+        if link:
+            body["link"] = link
+        return self._call("POST", "/api/run/notices", body)
+
     def owner_name(self):
         """The copy's owner's display name, else their username."""
         got = self._call("GET", "/api/run") or {}
@@ -287,6 +314,7 @@ class LocalBlocks:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.state_file = self.folder / "state.json"
         self.questions_file = self.folder / "questions.jsonl"
+        self.notices_file = self.folder / "notices.jsonl"
         self.out = out or sys.stdout
 
     def _state(self):
@@ -306,6 +334,19 @@ class LocalBlocks:
         who = self.owner if person == "owner" else person
         return {"id": f"local-{len(self.questions())}", "key": key, "state": "open",
                 "personName": self.names.get(who, who)}
+
+    def tell_person(self, person, text, link=None):
+        check_notice(text, link)
+        with self.notices_file.open("a") as f:
+            f.write(json.dumps({"person": person, "text": text, "link": link}) + "\n")
+        print(f"\nTold {person}: {text}" + (f" ({link})" if link else "") + "\n", file=self.out)
+        who = self.owner if person == "owner" else person
+        return {"id": f"local-notice-{len(self.notices())}", "personName": self.names.get(who, who)}
+
+    def notices(self):
+        if not self.notices_file.exists():
+            return []
+        return [json.loads(line) for line in self.notices_file.read_text().splitlines() if line]
 
     def owner_name(self):
         return self.names.get(self.owner, self.owner)

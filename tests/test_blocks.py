@@ -107,6 +107,7 @@ class FakeRunAPI(BaseHTTPRequestHandler):
 
     state = {}
     asked = []
+    told = []
 
     def log_message(self, *args):
         pass
@@ -127,8 +128,13 @@ class FakeRunAPI(BaseHTTPRequestHandler):
         return urllib.parse.unquote(self.path.split("/api/run/state/", 1)[1])
 
     def do_POST(self):
-        assert self.path == "/api/run/questions" and "Authorization" not in self.headers
+        assert "Authorization" not in self.headers
         body = self._body()
+        if self.path == "/api/run/notices":
+            FakeRunAPI.told.append(body)
+            self._send(201, {"id": f"n-{len(FakeRunAPI.told)}", "personName": "Bob Example", **body})
+            return
+        assert self.path == "/api/run/questions"
         FakeRunAPI.asked.append(body)
         name = {"owner": "Alice Example", "bob": "Bob Example"}.get(body["person"], body["person"])
         self._send(201, {"id": f"q-{len(FakeRunAPI.asked)}", "state": "open", "personName": name, **body})
@@ -166,7 +172,7 @@ class TapasBlocksTest(unittest.TestCase):
     """The building blocks through the run's helper: /api/run, with no token of the script's."""
 
     def setUp(self):
-        FakeRunAPI.state, FakeRunAPI.asked = {}, []
+        FakeRunAPI.state, FakeRunAPI.asked, FakeRunAPI.told = {}, [], []
         self.server = HTTPServer(("127.0.0.1", 0), FakeRunAPI)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -181,6 +187,19 @@ class TapasBlocksTest(unittest.TestCase):
         self.assertEqual((got["id"], got["personName"]), ("q-1", "Bob Example"))
         self.b.ask_person("owner", "Ok?")
         self.assertEqual(FakeRunAPI.asked[-1], {"person": "owner", "question": "Ok?"})
+
+    def test_tell_person_sends_one_line_with_nothing_to_answer(self):
+        got = self.b.tell_person("bob", "The talk has ended.", link="/files/view?path=jobs/talk/r1/talk-t1.md")
+        self.assertEqual(FakeRunAPI.told, [{"person": "bob", "text": "The talk has ended.",
+                                            "link": "/files/view?path=jobs/talk/r1/talk-t1.md"}])
+        self.assertEqual(got["personName"], "Bob Example")
+        self.b.tell_person("owner", "Done.")
+        self.assertEqual(FakeRunAPI.told[-1], {"person": "owner", "text": "Done."})
+        for text, link in [("two\nlines", None), ("x" * 501, None), ("ok", "https://example.com/x"), ("ok", "//x")]:
+            with self.assertRaises(ValueError):
+                self.b.tell_person("bob", text, link=link)
+        self.assertEqual(len(FakeRunAPI.told), 2)
+        self.assertEqual(FakeRunAPI.asked, [])
 
     def test_the_owner_s_name(self):
         self.assertEqual(self.b.owner_name(), "Alice Example")
@@ -212,6 +231,15 @@ class TapasBlocksTest(unittest.TestCase):
                 self.b.state_get(key)
 
 
+class FileLinkTest(unittest.TestCase):
+    def test_a_file_of_the_home_links_to_the_platform_s_file_view(self):
+        with unittest.mock.patch.dict(blocks.os.environ, {"HOME": "/home/user"}):
+            self.assertEqual(blocks.file_link("/home/user/jobs/talk/r1/talk-t1.md"),
+                             "/files/view?path=jobs/talk/r1/talk-t1.md")
+            self.assertIsNone(blocks.file_link("/tmp/talk-t1.md"))
+            self.assertIsNone(blocks.file_link("/home/user/jobs/a b.md"))
+
+
 class LocalBlocksTest(unittest.TestCase):
     def test_state_survives_a_new_instance_and_lists_by_prefix(self):
         with tempfile.TemporaryDirectory() as d:
@@ -241,6 +269,14 @@ class LocalBlocksTest(unittest.TestCase):
             self.assertEqual(b.ask_person("owner", "Ok?")["personName"], "Alice Example")
             self.assertEqual(b.ask_person("bob", "Ok?")["personName"], "Bob Example")
             self.assertEqual(b.ask_person("carol", "Ok?")["personName"], "carol")
+
+    def test_notices_are_recorded_apart_from_questions(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), names={"bob": "Bob Example"})
+            got = b.tell_person("bob", "The talk has ended.")
+            self.assertEqual(got["personName"], "Bob Example")
+            self.assertEqual(b.notices(), [{"person": "bob", "text": "The talk has ended.", "link": None}])
+            self.assertEqual(b.questions(), [])
 
     def test_questions_are_recorded(self):
         with tempfile.TemporaryDirectory() as d:
