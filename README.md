@@ -179,14 +179,17 @@ only what comes with Python. The tests stand in for pi, so they run without a mo
   ten times.
 - **Inputs a run fills** (`key`, `answer`, `status`, and talk's people and topic, report-a-gap's
   report) are declared with `default: ""`, as PowerShift's guide says: a talk or report starts when
-  you run the copy with them filled in. Settings (report-a-gap's repository, channel and name) have
-  no default, so installing asks for them.
+  you run the copy with them filled in. Settings (report-a-gap's repository and channel) have no
+  default, so installing asks for them; its `reporter` defaults to your name on the platform.
 - **Questions are short; what they quote goes in `context`.** PowerShift takes questions of 500
   characters and contexts of 2000, so a report-a-gap draft's body is at most 1700 characters: the
   person approving it sees all of it.
-- **talk** asks four questions of each person (what matters, what the other needs, next steps,
-  agree), at most three rounds, one reminder per unanswered question; owners of next steps are the
-  two people.
+- **talk** asks four questions of each person (what matters, what the other needs, next steps in
+  plain words, agree), at most three rounds and 16 questions in all, one reminder per unanswered
+  question; owners of next steps are the two people. However a talk ends, both are told in one line.
+- **People are named by their display names** in every question, context and summary: the owner's
+  from the run's information, others' from Tapas's answer when they are first asked, kept in the
+  workflow's state for later runs.
 
 ## Waiting on PowerShift
 
@@ -195,6 +198,3 @@ building blocks (`ask_person`, state, the `answer` trigger, `access.askPeople`),
 workflow runs (`model: true`), and import by repository URL, folder and commit. Until they are,
 `talk`, `meeting-follow-ups` and report-a-gap's runs work only on your machine, where the building
 blocks are stood in for; `morning-pr-summary` and report-a-gap in a chat work with PowerShift now.
-
-In those pending changes as they stand, installing a copy asks for every input whose default is
-empty, `default: ""` included, so the inputs a run fills cannot be left empty at install yet.
