@@ -369,3 +369,20 @@ class CleanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JsonAnswerTest(unittest.TestCase):
+    """What a model ends its answer with, in the shapes real models write it."""
+
+    def test_plain_json_after_a_sentence(self):
+        self.assertEqual(blocks.json_answer('Framed neutrally.\n{"topic": "When to ship"}'), {"topic": "When to ship"})
+
+    def test_last_fenced_block(self):
+        self.assertEqual(blocks.json_answer('x\n```json\n{"a": 1}\n```\nthen\n```json\n{"a": 2}\n```'), {"a": 2})
+
+    def test_last_object_when_several(self):
+        self.assertEqual(blocks.json_answer('Shape: {"topic": "..."}. Here: {"topic": "Release date"}'), {"topic": "Release date"})
+
+    def test_no_json_is_an_error(self):
+        with self.assertRaises(ValueError):
+            blocks.json_answer("no json here")

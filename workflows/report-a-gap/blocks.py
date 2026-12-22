@@ -375,12 +375,28 @@ def agent(instructions, data, folder, tools="none"):
 
 
 def json_answer(text):
-    """The JSON an agent's answer ends with: its last ```json block, or the whole answer."""
+    """The JSON an agent's answer ends with: its last ```json block, else the last JSON
+    object anywhere in the answer (models often write a sentence, then plain JSON)."""
     found = [b.split("```", 1)[0] for b in text.split("```json")[1:]]
-    try:
-        return json.loads(found[-1] if found else text)
-    except ValueError:
-        raise ValueError(f"the agent's answer has no JSON: {clean(text, 300)}") from None
+    if found:
+        try:
+            return json.loads(found[-1])
+        except ValueError:
+            pass
+    decoder = json.JSONDecoder()
+    last = None
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, i)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            last = value
+    if last is None:
+        raise ValueError(f"the agent's answer has no JSON: {clean(text, 300)}")
+    return last
 
 
 def connect():
