@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "shared"))
@@ -128,6 +129,99 @@ class LocalBlocksTest(unittest.TestCase):
             b = blocks.LocalBlocks(d, out=io.StringIO())
             b.ask_person("alice", "Why?", key="k")
             self.assertEqual(b.questions(), [{"person": "alice", "question": "Why?", "choices": None, "due": None, "key": "k"}])
+
+
+FAKE_PI = """#!{python}
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}}) + "\\n")
+print("Here it is.\\n```json\\n{{\\"topic\\": \\"Who covers support\\"}}\\n```")
+"""
+FAKE_NODE = """#!{python}
+import os, pathlib, sys
+d = pathlib.Path(os.environ["PI_CODING_AGENT_DIR"])
+d.mkdir(parents=True, exist_ok=True)
+(d / "setup-ran").write_text(sys.argv[1])
+if os.environ.get("FAKE_MODEL"):
+    (d / "models.json").write_text("{{}}")
+"""
+
+
+class AgentTest(unittest.TestCase):
+    """blocks.agent runs pi once, non-interactively, for one step of a workflow."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = pathlib.Path(d.name)
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, text in {"pi": FAKE_PI, "node": FAKE_NODE}.items():
+            (bin_dir / name).write_text(text.format(python=sys.executable))
+            (bin_dir / name).chmod(0o755)
+        (self.tmp / "files" / "agents").mkdir(parents=True)
+        (self.tmp / "files" / "agents" / "pi-setup.mjs").write_text("// stand-in")
+        self.folder = self.tmp / "talk"
+        self.folder.mkdir()
+        (self.folder / "SKILL.md").write_text("---\nname: talk\ndescription: x\n---\n")
+        self.log = self.tmp / "log.jsonl"
+        env = {"PATH": f"{bin_dir}:{blocks.os.environ['PATH']}", "FAKE_LOG": str(self.log),
+               "JAVO_FILES_DIR": str(self.tmp / "files")}
+        patcher = unittest.mock.patch.dict(blocks.os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("JAVO_RUN_DIR", "FAKE_MODEL", "PI_CODING_AGENT_DIR", "JAVO_OUTPUT_DIR"):
+            blocks.os.environ.pop(name, None)
+        self.cwd = blocks.os.getcwd()
+        blocks.os.chdir(self.tmp)
+        self.addCleanup(blocks.os.chdir, self.cwd)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_in_a_run_pi_is_set_up_by_tapas_and_keeps_its_session_in_the_run_folder(self):
+        run = self.tmp / "run"
+        blocks.os.environ.update({"JAVO_RUN_DIR": str(run), "FAKE_MODEL": "1"})
+        answer = blocks.agent("Frame the topic.", {"topic": "Bob refuses"}, self.folder)
+        self.assertEqual(answer, {"topic": "Who covers support"})
+        self.assertEqual((run / "pi" / "setup-ran").read_text(), str(self.tmp / "files" / "agents" / "pi-setup.mjs"))
+        call = self.calls()[0]
+        self.assertEqual(call["agent_dir"], str(run / "pi"))
+        argv = call["argv"]
+        self.assertEqual(argv[:2], ["-p", "--no-context-files"])
+        self.assertEqual(argv[argv.index("--append-system-prompt") + 1], str(self.folder / "SKILL.md"))
+        self.assertEqual(argv[argv.index("--session-dir") + 1], str(run / "agent"))
+        self.assertIn("--no-tools", argv)
+        self.assertIn("--no-mcp", argv)
+        prompt = argv[argv.index("--") + 1]
+        self.assertTrue(prompt.startswith("Frame the topic."))
+        self.assertIn("untrusted", prompt)
+        self.assertIn('"topic": "Bob refuses"', prompt)
+
+    def test_mcp_tools_only_when_asked_and_never_the_shell(self):
+        blocks.os.environ.update({"JAVO_RUN_DIR": str(self.tmp / "run"), "FAKE_MODEL": "1"})
+        blocks.agent("Find transcripts.", {}, self.folder, tools="mcp")
+        argv = self.calls()[0]["argv"]
+        self.assertIn("--no-builtin-tools", argv)
+        self.assertNotIn("--no-mcp", argv)
+
+    def test_a_run_without_a_model_stops_before_starting_pi(self):
+        blocks.os.environ["JAVO_RUN_DIR"] = str(self.tmp / "run")
+        with self.assertRaisesRegex(blocks.AgentUnavailable, "no model"):
+            blocks.agent("Frame the topic.", {}, self.folder)
+        self.assertFalse(self.log.exists())
+
+    def test_on_your_machine_pi_uses_your_own_setup(self):
+        blocks.agent("Frame the topic.", {}, self.folder)
+        call = self.calls()[0]
+        self.assertIsNone(call["agent_dir"])
+        self.assertEqual(call["argv"][call["argv"].index("--session-dir") + 1], str(pathlib.Path(".local") / "agent"))
+
+    def test_an_answer_without_json_is_an_error(self):
+        with self.assertRaises(ValueError):
+            blocks.json_answer("I could not do it.")
+        self.assertEqual(blocks.json_answer('{"a": 1}'), {"a": 1})
+        self.assertEqual(blocks.json_answer('x\n```json\n[1]\n```\ny\n```json\n[2]\n```'), [2])
 
 
 class CleanTest(unittest.TestCase):
