@@ -398,6 +398,10 @@ class JsonAnswerTest(unittest.TestCase):
     def test_last_object_when_several(self):
         self.assertEqual(blocks.json_answer('Shape: {"topic": "..."}. Here: {"topic": "Release date"}'), {"topic": "Release date"})
 
+    def test_whole_object_not_a_nested_one(self):
+        text = 'Here are the steps.\n{"steps": [{"what": "Ship", "owner": "bob", "due": "2026-12-24"}], "unclear": []}'
+        self.assertEqual(blocks.json_answer(text), {"steps": [{"what": "Ship", "owner": "bob", "due": "2026-12-24"}], "unclear": []})
+
     def test_no_json_is_an_error(self):
         with self.assertRaises(ValueError):
             blocks.json_answer("no json here")

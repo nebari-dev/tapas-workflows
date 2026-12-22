@@ -399,17 +399,19 @@ def json_answer(text):
             return json.loads(found[-1])
         except ValueError:
             pass
+    # The last top-level object: scan left to right, and after an object that
+    # parses, skip past its end so its nested objects are never taken alone.
     decoder = json.JSONDecoder()
-    last = None
-    for i, ch in enumerate(text):
-        if ch != "{":
-            continue
+    last, i = None, 0
+    while (i := text.find("{", i)) != -1:
         try:
-            value, _ = decoder.raw_decode(text, i)
+            value, end = decoder.raw_decode(text, i)
         except ValueError:
+            i += 1
             continue
         if isinstance(value, dict):
             last = value
+        i = end
     if last is None:
         raise ValueError(f"the agent's answer has no JSON: {clean(text, 300)}")
     return last
