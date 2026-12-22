@@ -32,6 +32,7 @@ ISSUE = "github__issue_write"
 SEND = "slack__slack_send_message"
 KINDS = {"bug": ("bug", "bug report"), "feature": ("enhancement", "feature request")}
 REPO = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})$")
+BODY = 1700      # the whole draft fits the approval question's context (2000)
 RUN_KEY = re.compile(r"^[a-z0-9]{1,32}$")
 APPROVE = ["file it", "cancel"]
 DRAFT = ("Draft the issue for the report below, as step 2 of the agent's steps in SKILL.md says, "
@@ -60,9 +61,11 @@ def issue(draft):
     title = str(draft.get("title", "")).strip()
     if not title or "\n" in title or len(title) > 120 or blocks.clean(title, 120) != title:
         raise ValueError("title must be one line of 1 to 120 visible characters")
-    body = blocks.clean(draft.get("body"), 20000)
+    body = blocks.clean(draft.get("body"), BODY + 1)
     if not body:
         raise ValueError("body must say what happened or what is missing")
+    if len(body) > BODY:
+        raise ValueError(f"body must be at most {BODY} characters, so the person approving it sees all of it")
     m = REPO.match(str(draft.get("repo", "")))
     if not m:
         raise ValueError("repo must be owner/name, such as example-org/widgets")
@@ -129,11 +132,12 @@ def start(b, agent, text, repo, channel, reporter, today, report_id=None):
              "repo": repo, "channel": check_channel(channel), "reporter": reporter, "link": ""}
     i = issue(draft)
     report_id = report_id or secrets.token_hex(4)
-    b.state_set(f"report:{report_id}", draft)
+    b.state_set(f"report:{report_id}", draft, rev=0)  # saved first: the answer may come back at once
     b.ask_person(
         "owner",
         f"File this {KINDS[draft['kind']][1]} in {i['owner']}/{i['repo']} and post its link in Slack "
-        f"({draft['channel']})?\n\n{i['title']}\n\n{i['body']}",
+        f"({draft['channel']})?",
+        context=blocks.clean(f"{i['title']}\n\n{i['body']}", blocks.CONTEXT),
         choices=APPROVE,
         due=(today + datetime.timedelta(days=7)).isoformat(),
         key=report_id,
@@ -141,8 +145,9 @@ def start(b, agent, text, repo, channel, reporter, today, report_id=None):
     return report_id
 
 
-def on_answer(b, mcp, key, answer, status):
-    """Files and posts the draft only when the owner chose "file it"; otherwise drops it."""
+def on_answer(b, key, answer, status):
+    """The draft to file and post when the owner chose "file it", else None. Either way the
+    draft is no longer kept."""
     draft = b.state_get(f"report:{key}") if RUN_KEY.match(key or "") else None
     if not isinstance(draft, dict):
         print(f"No draft waits on the key {blocks.clean(key, 80)!r}; nothing sent.")
@@ -151,26 +156,24 @@ def on_answer(b, mcp, key, answer, status):
     if status != "answered" or blocks.clean(answer, 20).lower() != APPROVE[0]:
         print("Not approved: nothing was filed or posted.")
         return None
-    return file(mcp, draft)
+    return draft
 
 
 def run():
     """A Tapas run: an approval (the answer trigger) files; otherwise the agent drafts."""
     given = blocks.inputs("report", "repo", "channel", "reporter", "key", "answer", "status")
-    mcp, b = blocks.connect()
-    try:
-        if given["key"]:
-            url = on_answer(b, mcp, given["key"], given["answer"], given["status"] or "answered")
-            if url:
-                print(f"Filed {url} and posted it.")
-        else:
-            report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
-                              given["report"], given["repo"], given["channel"], given["reporter"],
-                              datetime.date.today())
-            print(f"Drafted; waiting for your approval on your Activity page (key {report_id}).")
-    finally:
-        if mcp:
-            mcp.close()
+    b = blocks.connect()
+    if given["key"]:
+        draft = on_answer(b, given["key"], given["answer"], given["status"] or "answered")
+        if draft:
+            with blocks.MCP() as mcp:
+                url = file(mcp, draft)
+            print(f"Filed {url} and posted it." if url else "Not filed.")
+    else:
+        report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
+                          given["report"], given["repo"], given["channel"], given["reporter"],
+                          datetime.date.today())
+        print(f"Drafted; waiting for your approval on your Activity page (key {report_id}).")
     return 0
 
 

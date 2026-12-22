@@ -2,7 +2,7 @@
 name: report-a-gap
 description: Turns a bug or feature request told in plain words into a GitHub issue and a Slack post linking to it. Drafts it with you first; nothing goes out until you approve it.
 license: Apache-2.0
-compatibility: Needs a GitHub and a Slack connection (MCP tools issue_write, search_issues and slack_send_message), Python through pixi, and in a Tapas run Tapas's ask_person and state tools with the answer trigger and a model for the run's agent (pi).
+compatibility: Needs a GitHub and a Slack connection (MCP tools issue_write, search_issues and slack_send_message), Python through pixi, and in a Tapas run Tapas's ask_person and state building blocks with the answer trigger and a model for the run's agent (pi).
 ---
 
 # Report a gap
@@ -17,9 +17,10 @@ it in a Slack channel so the team sees it.
 - the **Slack connector**: `slack__slack_send_message` (a write);
 - in a chat, approval of connector writes: every write tool only proposes the call, and
   the person approves it, with the exact values, in the browser (Tapas has this today);
-- in a run, **`ask_person`**, **`state_*`** and the **`answer` trigger**: nobody is there
-  to approve a run's writes as they happen, so the run asks the person who installed it to
-  approve the exact draft first (being added to Tapas).
+- in a run, **`ask_person`**, **state** and the **`answer` trigger**: nobody is there to
+  approve a run's writes as they happen, so the run asks the person who installed it
+  (`owner`) to approve the exact draft first, shown whole in the question's context;
+- in a run, **`model: true`**: the run's agent uses the owner's model.
 
 ## How a run works
 
@@ -35,8 +36,12 @@ The task `report` (`python report.py`) runs twice per report:
 2. **Your answer** (the `answer` trigger): only `file it` files the issue and posts its
    link; `cancel`, a decline or no answer within a week drops the draft.
 
-A run needs a model for its agent. Tapas does not give job runs one yet (see the
-repository's README): until it does, use this workflow from a chat, as below.
+`workflow.yaml` declares `model: true`, so an installed copy's runs use its owner's model. Without one
+the run's agent cannot start, and the run stops with "this run has no model".
+
+The agent sees only the report, with no tools; only the script files and posts, and only
+the draft you approved. A draft's body is at most 1700 characters, so the whole of it fits
+the approval question.
 
 ## Steps (for the agent, in a chat)
 

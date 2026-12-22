@@ -110,8 +110,8 @@ class RunTest(unittest.TestCase):
         q = self.b.questions()[0]
         self.assertEqual((q["person"], q["choices"], q["key"], q["due"]), ("owner", ["file it", "cancel"], "r1", "2026-12-29"))
         self.assertIn("example-org/widgets", q["question"])
-        self.assertIn("Export to CSV drops the last row", q["question"])
-        self.assertIn("The last row is missing.", q["question"])
+        self.assertTrue(q["context"].startswith("Export to CSV drops the last row\n\n## What happened"))
+        self.assertIn("Reported by alice from PowerShift.", q["context"])
         self.assertEqual(self.b.state_get("report:r1")["title"], "Export to CSV drops the last row")
 
     def test_a_draft_that_fails_the_checks_asks_nobody(self):
@@ -119,12 +119,14 @@ class RunTest(unittest.TestCase):
             self.start(dict(AGENT_DRAFT, title="two\nlines"))
         with self.assertRaises(ValueError):
             self.start(["not", "a", "draft"])
+        with self.assertRaisesRegex(ValueError, "at most 1700"):
+            self.start(dict(AGENT_DRAFT, body="x" * 1701))
         self.assertEqual(self.b.questions(), [])
 
     def test_only_file_it_files_and_posts(self):
         self.start()
         mcp = FakeMCP({"html_url": "https://github.com/example-org/widgets/issues/42"})
-        report.on_answer(self.b, mcp, "r1", "file it", "answered")
+        report.file(mcp, report.on_answer(self.b, "r1", "file it", "answered"))
         self.assertEqual([t for t, _ in mcp.calls], [report.ISSUE, report.SEND])
         self.assertEqual(mcp.calls[0][1]["title"], "Export to CSV drops the last row")
         self.assertIsNone(self.b.state_get("report:r1"))
@@ -132,17 +134,13 @@ class RunTest(unittest.TestCase):
     def test_cancel_decline_or_no_answer_sends_nothing(self):
         for answer, status in [("cancel", "answered"), ("", "declined"), ("", "overdue")]:
             self.start()
-            mcp = FakeMCP({})
-            report.on_answer(self.b, mcp, "r1", answer, status)
-            self.assertEqual(mcp.calls, [])
+            self.assertIsNone(report.on_answer(self.b, "r1", answer, status))
             self.assertIsNone(self.b.state_get("report:r1"))
 
     def test_an_unknown_key_sends_nothing(self):
         self.start()
-        mcp = FakeMCP({})
         for key in ["r2", "", "../r1", "report:r1"]:
-            report.on_answer(self.b, mcp, key, "file it", "answered")
-        self.assertEqual(mcp.calls, [])
+            self.assertIsNone(report.on_answer(self.b, key, "file it", "answered"))
         self.assertIsNotNone(self.b.state_get("report:r1"))
 
 
