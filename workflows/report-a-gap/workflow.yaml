@@ -1,0 +1,37 @@
+task: report
+triggers:
+  - kind: schedule           # no cron: it runs when you start it
+inputs:
+  - name: title
+    type: string
+    description: The issue's title, one line.
+  - name: details
+    type: string
+    description: What happened and what you expected (a bug), or what is missing and why it matters (a feature).
+  - name: kind
+    type: string
+    default: bug
+    description: bug or feature.
+  - name: repo
+    type: string
+    description: The GitHub repository to file it in, as owner/name.
+  - name: channel
+    type: string
+    description: The Slack channel ID to post it in, such as C0123ABCD (channel details, at the bottom).
+  - name: reporter
+    type: string
+    description: Your name, as the issue should credit it.
+  - name: link
+    type: string
+    description: Optional https link back to where the gap was reported.
+access:
+  calls:
+    - github__issue_write
+    - slack__slack_send_message
+  rules:
+    - template: repo-in-orgs
+      params: {tool: github__issue_write, orgs: [example-org]}   # put your own organisation here when you approve the calls
+    - template: max-calls-per-run
+      params: {tool: github__issue_write, n: 1}
+    - template: max-calls-per-run
+      params: {tool: slack__slack_send_message, n: 1}

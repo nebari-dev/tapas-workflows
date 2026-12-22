@@ -1,0 +1,9 @@
+{
+  "kind": "bug",
+  "title": "Export to CSV drops the last row",
+  "body": "## What happened\n\nExporting the orders table to CSV leaves out the last row.\n\n## What I expected\n\nEvery row of the table in the file.\n\n## Steps\n\n1. Open Orders.\n2. Click Export, then CSV.\n3. Compare the row count with the table.",
+  "repo": "example-org/widgets",
+  "channel": "C0123ABCD",
+  "reporter": "alice",
+  "link": "https://powershift.example.com/activity/r-1"
+}
