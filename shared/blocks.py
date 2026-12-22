@@ -5,7 +5,7 @@ the run's credentials itself: a script never holds a token.
 
 - TapasBlocks: asking people, telling them one line (nothing to answer) and the workflow's
   state, through the run's own API routes (/api/run/questions, /api/run/notices,
-  /api/run/state). They work whether or not connectors are on.
+  /api/run/state) and the one line people see for the run (/api/run/result). They work whether or not connectors are on.
 - MCP: the person's connector tools (<connector>__<tool>) at /mcp, a small client for them.
 - agent: one non-interactive pi step, for what needs judgement.
 
@@ -74,6 +74,11 @@ def file_link(path):
     except ValueError:
         return None
     return f"/files/view?path={rel}" if re.fullmatch(r"[A-Za-z0-9._/-]+", rel) else None
+
+
+def one_line(text):
+    """Text as one line of at most 500 characters, as a run's result is."""
+    return clean(" ".join(str(text or "").split()), QUESTION)
 
 
 def check_key(key):
@@ -271,6 +276,10 @@ class TapasBlocks:
             body["link"] = link
         return self._call("POST", "/api/run/notices", body)
 
+    def set_result(self, text):
+        """Sets the one line people see for this run (Activity, the run's page). Last one wins."""
+        self._call("PUT", "/api/run/result", {"text": one_line(text) or "Done."})
+
     def owner_name(self):
         """The copy's owner's display name, else their username."""
         got = self._call("GET", "/api/run") or {}
@@ -315,6 +324,7 @@ class LocalBlocks:
         self.state_file = self.folder / "state.json"
         self.questions_file = self.folder / "questions.jsonl"
         self.notices_file = self.folder / "notices.jsonl"
+        self.result_file = self.folder / "result.txt"
         self.out = out or sys.stdout
 
     def _state(self):
@@ -342,6 +352,13 @@ class LocalBlocks:
         print(f"\nTold {person}: {text}" + (f" ({link})" if link else "") + "\n", file=self.out)
         who = self.owner if person == "owner" else person
         return {"id": f"local-notice-{len(self.notices())}", "personName": self.names.get(who, who)}
+
+    def set_result(self, text):
+        self.result_file.write_text(one_line(text) or "Done.")
+        print(f"\nResult: {self.result()}\n", file=self.out)
+
+    def result(self):
+        return self.result_file.read_text() if self.result_file.exists() else None
 
     def notices(self):
         if not self.notices_file.exists():

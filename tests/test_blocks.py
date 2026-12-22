@@ -108,6 +108,7 @@ class FakeRunAPI(BaseHTTPRequestHandler):
     state = {}
     asked = []
     told = []
+    results = []
 
     def log_message(self, *args):
         pass
@@ -155,6 +156,10 @@ class FakeRunAPI(BaseHTTPRequestHandler):
             self._send(200, {"key": self._key(), "value": got[0], "rev": got[1]})
 
     def do_PUT(self):
+        if self.path == "/api/run/result":
+            FakeRunAPI.results.append(self._body())
+            self._send(200, {"result": FakeRunAPI.results[-1]["text"]})
+            return
         key, body = self._key(), self._body()
         rev = FakeRunAPI.state.get(key, (None, 0))[1]
         if "rev" in body and body["rev"] != rev:
@@ -172,7 +177,7 @@ class TapasBlocksTest(unittest.TestCase):
     """The building blocks through the run's helper: /api/run, with no token of the script's."""
 
     def setUp(self):
-        FakeRunAPI.state, FakeRunAPI.asked, FakeRunAPI.told = {}, [], []
+        FakeRunAPI.state, FakeRunAPI.asked, FakeRunAPI.told, FakeRunAPI.results = {}, [], [], []
         self.server = HTTPServer(("127.0.0.1", 0), FakeRunAPI)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -200,6 +205,13 @@ class TapasBlocksTest(unittest.TestCase):
                 self.b.tell_person("bob", text, link=link)
         self.assertEqual(len(FakeRunAPI.told), 2)
         self.assertEqual(FakeRunAPI.asked, [])
+
+    def test_the_run_s_one_line_result(self):
+        self.b.set_result("Asked Alice Example and Bob Example what matters to them.")
+        self.assertEqual(FakeRunAPI.results, [{"text": "Asked Alice Example and Bob Example what matters to them."}])
+        self.b.set_result("line one\nline two " + "x" * 600)
+        self.assertEqual(FakeRunAPI.results[-1]["text"].count("\n"), 0)
+        self.assertLessEqual(len(FakeRunAPI.results[-1]["text"]), 500)
 
     def test_the_owner_s_name(self):
         self.assertEqual(self.b.owner_name(), "Alice Example")
@@ -277,6 +289,14 @@ class LocalBlocksTest(unittest.TestCase):
             self.assertEqual(got["personName"], "Bob Example")
             self.assertEqual(b.notices(), [{"person": "bob", "text": "The talk has ended.", "link": None}])
             self.assertEqual(b.questions(), [])
+
+    def test_the_last_result_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO())
+            self.assertIsNone(b.result())
+            b.set_result("First.")
+            b.set_result("Both accepted 2 next steps.")
+            self.assertEqual(b.result(), "Both accepted 2 next steps.")
 
     def test_questions_are_recorded(self):
         with tempfile.TemporaryDirectory() as d:
