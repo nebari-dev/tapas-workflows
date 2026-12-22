@@ -115,17 +115,31 @@ def nudge(b, today):
         if asks == "forget":
             b.state_delete(state_key)
             continue
+        names = {}
         for n, a in asks:
-            send(b, state_key, n, a)
+            name = send(b, state_key, n, a)
+            if name:
+                names[n] = name
+        if names:
+            def keep(rec):
+                if not isinstance(rec, dict):
+                    return None, None
+                for n, name in names.items():
+                    if n < len(rec["items"]):
+                        rec["items"][n]["owner_name"] = name
+                return rec, None
+
+            blocks.update(b, state_key, keep)
 
 
 def send(b, state_key, n, a):
-    """Asks one owner. Someone the platform cannot ask (no such username, or too many open
-    questions) is asked about through the workflow's owner instead; if that fails too, the
-    item is no longer marked as asked, so a later run tries again."""
+    """Asks one owner, and answers their display name as Tapas gave it (personName). Someone
+    the platform cannot ask (no such username, or too many open questions) is asked about
+    through the workflow's owner instead; if that fails too, the item is no longer marked as
+    asked, so a later run tries again."""
     try:
-        b.ask_person(**a)
-        return
+        got = b.ask_person(**a)
+        return blocks.clean((got or {}).get("personName"), 100).replace("\n", " ")
     except blocks.ToolError as e:
         why = str(e)
     if a["person"] != "owner":
@@ -133,7 +147,7 @@ def send(b, state_key, n, a):
             b.ask_person(**{**a, "person": "owner",
                             "context": blocks.clean(f"PowerShift could not ask {a['person']}: {why}\n\n{a['context']}",
                                                     blocks.CONTEXT)})
-            return
+            return None
         except blocks.ToolError as e:
             why = str(e)
     print(f"Could not ask about {state_key} item {n}: {why}")
@@ -225,7 +239,7 @@ def report(b):
         for item in rec["items"]:
             state = f"done {item['done_on']}" if item["status"] == "done" else item["status"]
             what = item["what"].replace("|", "/")
-            lines.append(f"| {what} | {item['owner']} | {item['due']} | {state} |")
+            lines.append(f"| {what} | {item.get('owner_name') or item['owner']} | {item['due']} | {state} |")
     return "\n".join(lines)
 
 

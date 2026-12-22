@@ -164,6 +164,17 @@ class AskingTest(unittest.TestCase):
         self.assertEqual(self.b.state_list(followups.PREFIX), [])
 
 
+class NamesTest(unittest.TestCase):
+    def test_the_report_names_owners_by_the_names_tapas_gives(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), names={"bob@example.com": "Bob Example"})
+            followups.start(b, "Weekly sync", ITEMS, DAY, meeting_id="w1")
+            followups.nudge(b, days(1))
+            self.assertEqual(b.state_get("meeting:w1")["items"][0]["owner_name"], "Bob Example")
+            self.assertIn("| Send the draft budget to alice | Bob Example | 2026-12-23 | open |", followups.report(b))
+            self.assertIn("| Book the room for the offsite | carol@example.com |", followups.report(b))
+
+
 class ScanTest(unittest.TestCase):
     """The run's agent finds new transcripts and pulls out their items; the script records them."""
 
