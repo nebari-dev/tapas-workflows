@@ -121,5 +121,54 @@ class FollowUpsTest(unittest.TestCase):
         self.assertIn("| Book the room for the offsite | carol@example.com | 2026-12-28 | open |", text)
 
 
+class ScanTest(unittest.TestCase):
+    """The run's agent finds new transcripts and pulls out their items; the script records them."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO())
+        self.given = []
+
+    def agent(self, answer):
+        def run(instructions, data):
+            self.given.append(data)
+            return answer
+        return run
+
+    def meetings(self):
+        return [self.b.state_get(k)["meeting"] for k in self.b.state_list(followups.PREFIX)]
+
+    def test_new_transcripts_become_follow_ups_and_are_not_read_twice(self):
+        found = [
+            {"file_id": "f1", "meeting": "Weekly sync", "items": ITEMS},
+            {"file_id": "f2", "meeting": "Planning", "items": [{"owner": "not an owner!", "what": "x", "due": "2026-12-23"}]},
+        ]
+        followups.scan(self.b, self.agent(found), DAY)
+        self.assertEqual(self.given, [{"since": "2026-12-21", "seen": []}])
+        self.assertEqual(self.meetings(), ["Weekly sync"])
+        self.assertEqual(self.b.state_get("scan"), {"since": "2026-12-22", "seen": ["f1", "f2"]})
+        followups.scan(self.b, self.agent(found), days(1))
+        self.assertEqual(self.given[-1], {"since": "2026-12-22", "seen": ["f1", "f2"]})
+        self.assertEqual(self.meetings(), ["Weekly sync"])
+
+    def test_an_answer_that_is_not_a_list_records_nothing(self):
+        for bad in [{"file_id": "f1"}, "none", [1, 2]]:
+            with self.assertRaises(ValueError):
+                followups.scan(self.b, self.agent(bad), DAY)
+        self.assertIsNone(self.b.state_get("scan"))
+        self.assertEqual(self.meetings(), [])
+
+    def test_a_run_nudges_before_it_scans_so_a_missing_agent_still_asks(self):
+        followups.start(self.b, "Weekly sync", ITEMS, DAY, meeting_id="w1")
+
+        def broken(instructions, data):
+            raise blocks.AgentUnavailable("no model")
+
+        with self.assertRaises(blocks.AgentUnavailable):
+            followups.run(self.b, broken, days(1))
+        self.assertEqual([q["person"] for q in self.b.questions()], ["bob@example.com"])
+
+
 if __name__ == "__main__":
     unittest.main()

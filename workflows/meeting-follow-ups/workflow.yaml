@@ -1,10 +1,12 @@
 task: follow-ups
 triggers:
-  - kind: schedule           # each weekday: ask the owners whose items are due
+  - kind: schedule           # each weekday: ask owners whose items are due, then look for new transcripts
     cron: "0 9 * * 1-5"      # a suggestion: pick your own time and time zone when you install
     timeZone: Europe/London
   - kind: answer             # Tapas building block (in progress): runs again when an owner answers
 access:
   calls:
-    - gdrive__search_files
-    - gdrive__read_file_content
+    - gdrive__search_files          # the run's agent: find new Meet transcripts
+    - gdrive__read_file_content     # and read them
+    - gcalendar__search_events      # the meeting's invite, for the owners' email addresses
+    - gcalendar__get_event

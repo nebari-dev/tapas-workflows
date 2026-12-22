@@ -1,11 +1,13 @@
 """After a meeting: record who owes what by when, then ask each owner "is it done?" until it is.
 
-The agent reads the transcript and writes the action items (SKILL.md); this script keeps
-them in the workflow's state and does the asking, with Tapas's building blocks:
-ask_person, state_* and the `answer` trigger. Answers are untrusted: only "done" closes an
+Reading transcripts for action items needs judgement: the run's agent (pi, with SKILL.md and
+only the run's MCP tools) finds the Google Meet transcripts that are new since the last run
+and pulls out their items. This script checks the items, keeps them in the workflow's state
+and does the asking, with Tapas's building blocks: ask_person, state_* and the `answer`
+trigger. Answers are untrusted: only "done" closes an
 item, and keys that name no question this workflow asked change nothing.
 
-    pixi run follow-ups                      # in Tapas: an answer (answer trigger) or a nudge (schedule)
+    pixi run follow-ups                      # in Tapas: an answer (answer trigger), else nudge and scan
     pixi run follow-ups start --meeting "Weekly sync" --items examples/items.json
     pixi run follow-ups nudge                # ask the owners whose items are due
     pixi run follow-ups answer --key weekly-sync-ab12cd:0 --answer done
@@ -15,13 +17,23 @@ item, and keys that name no question this workflow asked change nothing.
 import argparse
 import datetime
 import json
+import pathlib
 import re
 import secrets
 import sys
 
 import blocks
 
+HERE = pathlib.Path(__file__).resolve().parent
 PREFIX = "meeting:"
+SCAN = "scan"
+SEEN = 500       # transcripts remembered as read
+FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+FIND = ("Find the Google Meet transcripts in Drive created since the date below that are not in "
+        "`seen`, and pull out the action items of each, as steps 1 and 2 of the agent's steps in "
+        "SKILL.md say, without asking anyone anything. End your answer with only this JSON: "
+        "[{\"file_id\": \"...\", \"meeting\": \"...\", \"items\": [{\"owner\": \"...\", "
+        "\"what\": \"...\", \"due\": \"YYYY-MM-DD\"}]}], or [] when there are none.")
 ASK_DAYS = 2      # days an owner has to answer, and days between "not yet" and asking again
 MAX_ASKS = 10     # then stop asking and leave the item for a person to chase
 CHOICES = ["done", "not yet"]
@@ -114,6 +126,35 @@ def answer(b, key, text, status, today):
     b.state_set(PREFIX + m.group(1), rec)
 
 
+def scan(b, agent, today):
+    """Asks the agent for transcripts new since the last scan, and records each one's items.
+    A transcript whose items fail the checks is reported and not read again."""
+    state = b.state_get(SCAN) or {}
+    since = state.get("since") or (today - datetime.timedelta(days=1)).isoformat()
+    seen = [f for f in state.get("seen", []) if isinstance(f, str)]
+    found = agent(FIND, {"since": since, "seen": list(seen)})
+    if not isinstance(found, list) or not all(isinstance(m, dict) for m in found):
+        raise ValueError("the agent's answer is not a list of transcripts")
+    for m in found:
+        file_id = str(m.get("file_id", ""))
+        if not FILE_ID.match(file_id) or file_id in seen:
+            continue
+        seen.append(file_id)
+        try:
+            print(f"Recorded {start(b, m.get('meeting'), m.get('items'), today)}.")
+        except ValueError as e:
+            print(f"Transcript {file_id}: its items were not recorded: {e}")
+    b.state_set(SCAN, {"since": today.isoformat(), "seen": seen[-SEEN:]})
+
+
+def run(b, agent, today):
+    """A scheduled or started run: ask owners whose items are due, then look for new
+    transcripts, then ask about any new item already due."""
+    nudge(b, today)
+    scan(b, agent, today)
+    nudge(b, today)
+
+
 def report(b):
     """Every meeting's items and where each stands, as Markdown."""
     lines = ["# Meeting follow-ups"]
@@ -131,7 +172,7 @@ def report(b):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", nargs="?", choices=["start", "nudge", "answer", "report"])
+    ap.add_argument("command", nargs="?", choices=["start", "nudge", "answer", "report", "run"])
     ap.add_argument("--meeting")
     ap.add_argument("--items", help="a JSON file of action items")
     ap.add_argument("--key")
@@ -147,7 +188,7 @@ def main(argv):
             if given["key"]:
                 command, args.key, args.answer, args.status = "answer", given["key"], given["answer"], given["status"]
             else:
-                command = "nudge"
+                command = "run"
         elif command == "start":
             with open(args.items) as f:
                 items = json.load(f)
@@ -158,6 +199,8 @@ def main(argv):
             answer(b, args.key, args.answer, args.status or "answered", args.today)
         elif command == "nudge":
             nudge(b, args.today)
+        elif command == "run":
+            run(b, lambda instructions, data: blocks.agent(instructions, data, HERE, tools="mcp"), args.today)
         text = report(b)
         (blocks.output_dir() / "follow-ups.md").write_text(text + "\n")
         print(text)
