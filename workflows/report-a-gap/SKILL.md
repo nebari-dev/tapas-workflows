@@ -19,7 +19,8 @@ it in a Slack channel so the team sees it.
   the person approves it, with the exact values, in the browser (Tapas has this today);
 - in a run, **`ask_person`**, **state** and the **`answer` trigger**: nobody is there to
   approve a run's writes as they happen, so the run asks the person who installed it
-  (`owner`) to approve the exact draft first, shown whole in the question's context;
+  (`owner`) to approve the exact draft first, shown whole in the question's context; once
+  it is filed, **`tell_person`** tells them where, in one line with nothing to answer;
 - in a run, **`model: true`**: the run's agent uses the owner's model.
 
 ## How a run works

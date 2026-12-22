@@ -25,6 +25,8 @@ and keep asking each owner whether theirs is done, from its due date until they 
   30 days after it was recorded;
 - the **`answer` trigger**: the workflow runs again when an owner answers, declines or lets
   the question go overdue, with the inputs `key`, `answer` and `status`;
+- **`tell_person`** (`POST /api/run/notices`): when asking about an item stops after ten
+  questions, the copy's owner is told in one line, with nothing to answer;
 - a **schedule** trigger: each weekday it asks the owners whose items are due;
 - **`model: true`**: the run's agent uses the owner's model.
 

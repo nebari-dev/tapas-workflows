@@ -171,10 +171,10 @@ def answer(b, key, text, status, today):
 
     def change(rec):
         if not isinstance(rec, dict) or n >= len(rec.get("items", [])):
-            return None, f"No question of this workflow has the key {key!r}; nothing changed."
+            return None, (f"No question of this workflow has the key {key!r}; nothing changed.", None)
         item = rec["items"][n]
         if item["status"] != "open" or not item["pending"]:
-            return None, "That question was already answered; nothing changed."
+            return None, ("That question was already answered; nothing changed.", None)
         item["pending"] = False
         word = blocks.clean(text, 50).lower()
         if status == "answered" and word == "done":
@@ -183,14 +183,18 @@ def answer(b, key, text, status, today):
             item["status"] = "declined"
         elif item["asked"] >= MAX_ASKS:
             item["status"] = "stopped"
+            return rec, ("", (f"Stopped asking {item.get('owner_name') or item['owner']} about \u201c{item['what']}\u201d "
+                              f"(from \u201c{rec['meeting']}\u201d) after {MAX_ASKS} questions without a done."))
         else:
             wait = 0 if status == "overdue" else ASK_DAYS
             item["next_ask"] = (today + datetime.timedelta(days=wait)).isoformat()
-        return rec, ""
+        return rec, ("", None)
 
-    _, note = blocks.update(b, PREFIX + m.group(1), change)
+    _, (note, tell) = blocks.update(b, PREFIX + m.group(1), change)
     if note:
         print(note)
+    if tell:
+        b.tell_person("owner", blocks.clean(tell, blocks.QUESTION))
 
 
 def scan(b, agent, today):

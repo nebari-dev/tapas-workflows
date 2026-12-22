@@ -159,6 +159,15 @@ def on_answer(b, key, answer, status):
     return draft
 
 
+def file_approved(b, mcp, draft):
+    """Files and posts an approved draft, then tells the owner where it is (nothing to answer)."""
+    url = file(mcp, draft)
+    if url:
+        b.tell_person("owner", blocks.clean(f"Filed your {KINDS[draft['kind']][1]}: {url}, and posted it in "
+                                            f"Slack ({draft['channel']}).", blocks.QUESTION))
+    return url
+
+
 def run():
     """A Tapas run: an approval (the answer trigger) files; otherwise the agent drafts."""
     given = blocks.inputs("report", "repo", "channel", "reporter", "key", "answer", "status")
@@ -167,7 +176,7 @@ def run():
         draft = on_answer(b, given["key"], given["answer"], given["status"] or "answered")
         if draft:
             with blocks.MCP() as mcp:
-                url = file(mcp, draft)
+                url = file_approved(b, mcp, draft)
             print(f"Filed {url} and posted it." if url else "Not filed.")
     else:
         report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),

@@ -137,6 +137,15 @@ class RunTest(unittest.TestCase):
         self.assertEqual(mcp.calls[0][1]["title"], "Export to CSV drops the last row")
         self.assertIsNone(self.b.state_get("report:r1"))
 
+    def test_once_filed_the_owner_is_told_where_with_nothing_to_answer(self):
+        self.start()
+        mcp = FakeMCP({"html_url": "https://github.com/example-org/widgets/issues/42"})
+        url = report.file_approved(self.b, mcp, report.on_answer(self.b, "r1", "file it", "answered"))
+        self.assertEqual(url, "https://github.com/example-org/widgets/issues/42")
+        self.assertEqual(self.b.notices(), [{"person": "owner", "link": None, "text":
+                         "Filed your bug report: https://github.com/example-org/widgets/issues/42, and posted it in Slack (C0123ABCD)."}])
+        self.assertEqual(len(self.b.questions()), 1)
+
     def test_cancel_decline_or_no_answer_sends_nothing(self):
         for answer, status in [("cancel", "answered"), ("", "declined"), ("", "overdue")]:
             self.start()

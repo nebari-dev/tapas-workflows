@@ -86,6 +86,9 @@ class FollowUpsTest(unittest.TestCase):
             followups.answer(self.b, "weekly-sync-1:0", "not yet", "answered", days(n))
         item = self.b.state_get("meeting:weekly-sync-1")["items"][0]
         self.assertEqual((item["status"], item["asked"]), ("stopped", followups.MAX_ASKS))
+        self.assertEqual(self.b.notices(), [{"person": "owner", "link": None, "text":
+                         f"Stopped asking bob@example.com about \u201cSend the draft budget to alice\u201d "
+                         f"(from \u201cWeekly sync\u201d) after {followups.MAX_ASKS} questions without a done."}])
 
     def test_unknown_or_forged_keys_change_nothing(self):
         self.start()
