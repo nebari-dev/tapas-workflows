@@ -15,11 +15,18 @@ The talk has four stages, the same for both people:
 
 1. **What matters**: in a few sentences, what matters most to you here, and why?
 2. **What the other needs**: here is what they wrote; in your own words, what do they need?
-3. **Next steps**: propose steps you could both accept, as `what | owner | YYYY-MM-DD`.
-4. **Agree**: here is the combined list; accept, or change (another round, at most three).
+3. **Next steps**: what should happen next, who does it, and by when? In plain words.
+4. **Agree**: here is the combined list; `I agree`, or `Change something` (another round,
+   at most three). Writing a change in your own words is your proposal for the next round.
 
-It ends when both accept (the next steps are the result), when one declines, when a
-question goes unanswered twice, or after three rounds without agreement.
+It ends when both agree (the next steps are the result), when one declines, when a question
+goes unanswered twice, after three rounds without agreement, or after 16 questions in all
+(every question counts, re-asks too). However it ends, both people are told in one line,
+with what was agreed or the last proposal, and the owner is told where the summary is.
+
+People are named by their display names: the owner's from the run's information, each
+other person's from Tapas's answer when they are first asked (so the first question names
+the other person by username only when Tapas has not named them yet).
 
 ## Tapas building blocks it uses
 
@@ -50,11 +57,15 @@ at the run's model and MCP first.
 2. **Where you agree and differ**: when both have said what the other needs, one sentence
    each, shown at the top of the next-steps question. If the agent is not there, the talk
    goes on without it: both people's own words are quoted anyway.
+3. **Place the next steps** (agent step 3 below): from what both wrote in plain words, the
+   steps with an owner and a date. The script checks each (an owner who is one of the two,
+   a real date not passed); a step that fails is shown as not placed. Anything the agent
+   could not place is asked about once, in plain words, to the person who proposed it.
 
 `workflow.yaml` declares `model: true`, so an installed copy's runs use its owner's model. Without one
 the run's agent cannot start, and the run stops with "this run has no model".
 
-The two agent steps see what people wrote, so they get no tools at all.
+Every agent step sees what people wrote, so none gets any tools.
 
 ## Steps (for the agent)
 
@@ -69,6 +80,11 @@ When someone asks you for help with a disagreement:
    your machine, run `pixi run talk start --a <person> --b <person> --topic "<topic>"`
    (add `--agent` to have your own pi frame it). The script then asks the questions and
    moves the talk on as answers come in.
+3. **Place the next steps.** From what each person proposed, write each step as what, an
+   owner (the id of one of the two people) and a date (YYYY-MM-DD), resolving words such as
+   "Wednesday" or "next week" against today's date. Add no step nobody proposed. For
+   anything without a clear owner or date, write one short question in plain words to the
+   person who proposed it instead of guessing.
 
 When both people are with you in one session instead, facilitate it yourself with the
 same four stages, asking each person in turn, and write the agreed steps as a table at the
@@ -82,10 +98,11 @@ end. Either way:
 ## Try it on your machine
 
 ```sh
-pixi run talk start --a alice@example.com --b bob@example.com --topic "Who covers support over the holidays"
-pixi run talk answer --key <key printed> --answer "I covered last year and I need a break."
+pixi run talk start --a alice --b bob --topic "Who covers support over the holidays" --agent
+pixi run talk answer --key <key printed> --answer "I covered last year and I need a break." --agent
 ```
 
 Without Tapas, state is kept in `.local/state.json` and questions are printed with their
-keys; answer each with `pixi run talk answer`. Each run writes `talk-<id>.md`: the topic,
+keys; answer each with `pixi run talk answer`. With `--agent` your own pi does the agent's
+steps; without it, next steps are written as `what | owner | YYYY-MM-DD`, one per line. Each run writes `talk-<id>.md`: the topic,
 what each said matters and, at the end, the next steps both accepted.

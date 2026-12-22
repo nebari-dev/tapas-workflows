@@ -28,7 +28,7 @@ class FakeAgent:
         self.calls = []
 
     def __call__(self, instructions, data):
-        step = "frame" if "topic" in instructions.split(".")[0].lower() else "common"
+        step = {talk.FRAME: "frame", talk.COMMON: "common", talk.PLAN: "plan"}[instructions]
         self.calls.append((step, data))
         answer = self.answers[step]
         if isinstance(answer, Exception):
@@ -84,14 +84,14 @@ class TalkTest(unittest.TestCase):
     def test_both_propose_next_steps_with_an_owner_and_a_date(self):
         self.through_views_and_heard()
         self.assertEqual(self.state()["stage"], "steps")
-        self.assertIn("what | owner | YYYY-MM-DD", full(self.last(A)))
+        self.assertIn("What should happen next", full(self.last(A)))
         self.say(A, "Ask carol to cover | dave@example.com | 2026-12-23")
         self.assertIn("owner must be", full(self.last(A)))
         self.say(A, "Ask carol to cover the first week | alice@example.com | 2026-12-23")
         self.say(B, "Write the on-call handover notes | BOB@example.com | 2026-12-24\nAsk carol to cover the first week | alice@example.com | 2026-12-23")
         self.assertEqual(self.state()["stage"], "agree")
         q = self.last(B)
-        self.assertEqual(q["choices"], ["accept", "change"])
+        self.assertEqual(q["choices"], ["I agree", "Change something"])
         self.assertIn("1. Ask carol to cover the first week (alice@example.com, by 2026-12-23)", full(q))
         self.assertIn("2. Write the on-call handover notes (bob@example.com, by 2026-12-24)", full(q))
         self.assertNotIn("3.", full(q))
@@ -106,8 +106,13 @@ class TalkTest(unittest.TestCase):
         text = talk.summary(rec)
         self.assertIn("Both accepted these next steps", text)
         self.assertIn("| Write the on-call handover notes | bob@example.com | 2026-12-24 |", text)
+        told = self.asked()[-3:]
+        self.assertEqual([q["person"] for q in told], [A, B, "owner"])
+        self.assertIn("has ended. Both accepted the next steps.", told[0]["question"])
+        self.assertIn("Write the on-call handover notes", told[0]["context"])
+        self.assertIn("talk-t1.md", told[2]["context"])
         n = len(self.asked())
-        self.say(B, "accept")
+        self.say(B, "OK")
         self.assertEqual(len(self.asked()), n)
 
     def test_change_starts_another_round_and_old_answers_no_longer_count(self):
@@ -154,6 +159,62 @@ class TalkTest(unittest.TestCase):
                 talk.start(self.b, a, b, topic, DAY)
 
 
+NAMES = {"alice": "Alice Example", "bob": "Bob Example"}
+
+
+class NamesTest(unittest.TestCase):
+    """People are named by their display names, never by "owner" or a username Tapas named."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO(), owner="alice", names=NAMES)
+
+    def say(self, person, text):
+        key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
+        talk.answer(self.b, key, text, "answered", DAY)
+
+    def texts(self):
+        return "\n".join(full(q) for q in self.b.questions())
+
+    def test_the_owner_and_the_other_are_named_by_their_names(self):
+        talk.start(self.b, "owner", "bob", "Who covers support", DAY, talk_id="t1")
+        first, second = self.b.questions()
+        self.assertEqual((first["person"], second["person"]), ("bob", "owner"))
+        self.assertIn("Alice Example sees this differently", full(first))
+        self.assertIn("Bob Example sees this differently", full(second))
+        self.say("owner", "I need a break.")
+        self.say("bob", "Family visit.")
+        self.assertIn("what does Bob Example need?", full(self.b.questions()[-2]))
+        self.assertIn("what does Alice Example need?", full(self.b.questions()[-1]))
+        self.assertEqual(self.b.state_get("talk:t1")["names"], {"owner": "Alice Example", "bob": "Bob Example"})
+        for bad in ["owner sees", "owner will read", "does owner", "bob sees", "does bob", "bob will read"]:
+            self.assertNotIn(bad, self.texts())
+
+    def test_without_the_owner_the_first_name_learned_names_the_second(self):
+        talk.start(self.b, "alice", "bob", "Who covers support", DAY, talk_id="t1")
+        first, second = self.b.questions()
+        self.assertIn("Alice Example sees this differently", full(second))
+        self.say("alice", "I need a break.")
+        self.say("bob", "Family visit.")
+        self.assertIn("what does Bob Example need?", full(self.b.questions()[-2]))
+
+    def test_a_step_s_owner_may_be_written_by_name_and_is_shown_by_name(self):
+        talk.start(self.b, "owner", "bob", "Who covers support", DAY, talk_id="t1")
+        for person, text in [("owner", "a"), ("bob", "b"), ("owner", "c"), ("bob", "d")]:
+            self.say(person, text)
+        self.say("owner", "Ask carol to cover | Bob Example | 2026-12-23")
+        self.say("bob", "Write the notes | alice example | 2026-12-24")
+        agree = full(self.b.questions()[-1])
+        self.assertIn("1. Ask carol to cover (Bob Example, by 2026-12-23)", agree)
+        self.assertIn("2. Write the notes (Alice Example, by 2026-12-24)", agree)
+        self.say("owner", "accept")
+        self.say("bob", "accept")
+        text = talk.summary(self.b.state_get("talk:t1"))
+        self.assertIn("Between Alice Example and Bob Example", text)
+        self.assertIn("| Write the notes | Alice Example | 2026-12-24 |", text)
+
+
 class AgentStepsTest(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
@@ -195,6 +256,116 @@ class AgentStepsTest(unittest.TestCase):
             talk.answer(self.b, key, text, "answered", DAY, agent=agent)
         self.assertEqual(self.b.state_get("talk:t1")["stage"], "steps")
         self.assertNotIn("Where you agree", full(self.b.questions()[-1]))
+
+
+class PlainWordsTest(unittest.TestCase):
+    """People propose next steps in plain words; the run's agent places them."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO(), owner="alice", names=NAMES)
+
+    def say(self, person, text, status="answered", agent=None):
+        key = [q for q in self.b.questions() if q["person"] == person][-1]["key"]
+        talk.answer(self.b, key, text, status, DAY, agent=agent)
+
+    def to_steps(self, agent):
+        talk.start(self.b, "owner", "bob", "Who covers support", DAY, talk_id="t1", agent=agent)
+        for person, text in [("owner", "a"), ("bob", "b"), ("owner", "c"), ("bob", "d")]:
+            self.say(person, text, agent=agent)
+
+    def test_plain_words_become_steps_both_are_asked_to_agree_to(self):
+        agent = FakeAgent(frame={"topic": "Who covers support"}, common={}, plan={
+            "steps": [{"what": "Ship reports behind a flag", "owner": "owner", "due": "2026-12-26"},
+                      {"what": "Finish payments testing", "owner": "Bob Example", "due": "2026-12-23"}],
+            "unclear": []})
+        self.to_steps(agent)
+        self.assertIn("What should happen next", self.b.questions()[-1]["question"])
+        self.say("owner", "Ship reports this week behind a flag.", agent=agent)
+        self.say("bob", "I finish payments testing by Wednesday.", agent=agent)
+        step, data = agent.calls[-1]
+        self.assertEqual(step, "plan")
+        self.assertEqual(data["today"], "2026-12-22")
+        self.assertEqual(data["people"], [{"id": "owner", "name": "Alice Example"}, {"id": "bob", "name": "Bob Example"}])
+        self.assertEqual(data["proposals"], {"owner": "Ship reports this week behind a flag.",
+                                             "bob": "I finish payments testing by Wednesday."})
+        q = self.b.questions()[-1]
+        self.assertEqual(q["choices"], ["I agree", "Change something"])
+        self.assertIn("1. Ship reports behind a flag (Alice Example, by 2026-12-26)", q["context"])
+        self.assertIn("2. Finish payments testing (Bob Example, by 2026-12-23)", q["context"])
+        self.say("owner", "I agree", agent=agent)
+        self.say("bob", "I agree", agent=agent)
+        self.assertEqual(self.b.state_get("talk:t1")["stage"], "done")
+
+    def test_what_the_agent_cannot_place_is_asked_about_once_in_plain_words(self):
+        agent = FakeAgent(frame={"topic": "Who covers support"}, common={}, plan={
+            "steps": [{"what": "Ship reports", "owner": "owner", "due": "2026-12-26"}],
+            "unclear": [{"person": "bob", "question": "By when will you finish payments testing?"}]})
+        self.to_steps(agent)
+        self.say("owner", "Ship reports this week.", agent=agent)
+        self.say("bob", "I finish payments testing soon.", agent=agent)
+        q = self.b.questions()[-1]
+        self.assertEqual((q["person"], q["question"]), ("bob", "By when will you finish payments testing?"))
+        self.assertIn("I finish payments testing soon.", q["context"])
+        self.say("bob", "By Wednesday.", agent=agent)
+        step, data = agent.calls[-1]
+        self.assertEqual(step, "plan")
+        self.assertIn("By Wednesday.", data["proposals"]["bob"])
+        self.assertEqual(self.b.state_get("talk:t1")["stage"], "agree")
+        self.assertEqual([q["person"] for q in self.b.questions()[-2:]], ["owner", "bob"])
+
+    def test_steps_the_agent_got_wrong_are_not_used_and_are_shown_as_not_placed(self):
+        agent = FakeAgent(frame={"topic": "Who covers support"}, common={}, plan={
+            "steps": [{"what": "Ship reports", "owner": "owner", "due": "2026-12-26"},
+                      {"what": "Ask carol", "owner": "carol", "due": "2026-12-26"},
+                      {"what": "Look back", "owner": "bob", "due": "2020-01-01"}],
+            "unclear": [{"person": "mallory", "question": "Who are you?"}]})
+        self.to_steps(agent)
+        self.say("owner", "x", agent=agent)
+        self.say("bob", "y", agent=agent)
+        rec = self.b.state_get("talk:t1")
+        self.assertEqual((rec["stage"], [s["what"] for s in rec["steps"]]), ("agree", ["Ship reports"]))
+        self.assertIn("Not placed", self.b.questions()[-1]["context"])
+        self.assertIn("Ask carol", self.b.questions()[-1]["context"])
+
+    def test_writing_a_change_instead_of_choosing_is_that_person_s_new_proposal(self):
+        agent = FakeAgent(frame={"topic": "Who covers support"}, common={}, plan={
+            "steps": [{"what": "Ship reports", "owner": "owner", "due": "2026-12-26"}], "unclear": []})
+        self.to_steps(agent)
+        self.say("owner", "x", agent=agent)
+        self.say("bob", "y", agent=agent)
+        n = len(self.b.questions())
+        self.say("bob", "Ship reports next month instead.", agent=agent)
+        rec = self.b.state_get("talk:t1")
+        self.assertEqual((rec["stage"], rec["round"]), ("steps", 2))
+        self.assertEqual(rec["answers"]["steps"], {"1": "Ship reports next month instead."})
+        self.assertEqual([q["person"] for q in self.b.questions()[n:]], ["owner"])
+
+
+class LimitTest(unittest.TestCase):
+    """Every question counts; at the limit the talk ends and both are told."""
+
+    def test_answers_it_cannot_use_count_and_end_the_talk(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO())
+            talk.start(b, A, B, "Support", DAY, talk_id="t1")
+            for person, text in [(A, "a"), (B, "b"), (A, "c"), (B, "d")]:
+                key = [q for q in b.questions() if q["person"] == person][-1]["key"]
+                talk.answer(b, key, text, "answered", DAY)
+            for _ in range(talk.MAX_ASKS):
+                if b.state_get("talk:t1")["stage"] == "ended":
+                    break
+                key = [q for q in b.questions() if q["person"] == A][-1]["key"]
+                talk.answer(b, key, "no idea", "answered", DAY)
+            rec = b.state_get("talk:t1")
+            self.assertEqual(rec["stage"], "ended")
+            self.assertIn(f"After {talk.MAX_ASKS} questions", rec["outcome"])
+            asks = [q for q in b.questions() if ":end:" not in q["key"]]
+            self.assertEqual(len(asks), talk.MAX_ASKS)
+            told = [q for q in b.questions() if ":end:" in q["key"]]
+            self.assertEqual([q["person"] for q in told], [A, B, "owner"])
+            self.assertTrue(all("has ended" in q["question"] for q in told))
 
 
 if __name__ == "__main__":
