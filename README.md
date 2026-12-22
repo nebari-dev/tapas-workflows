@@ -53,9 +53,10 @@ How the work is split:
   A question goes out only after the state that expects its answer is saved.
 
 In a PowerShift run, everything goes through the run's agent helper at `http://127.0.0.1:7690`,
-which adds the run's credentials itself: no workflow holds a token. Asking people and state use the
-run's own routes (`/api/run/questions`, `/api/run/state`), which work whether or not connectors are
-on; connector tools use `/mcp`. Each run's inputs arrive as `JAVO_PARAM_<NAME>` variables; an
+which adds the run's credentials itself: no workflow holds a token. Asking people, telling them
+something (one line with nothing to answer) and state use the run's own routes
+(`/api/run/questions`, `/api/run/notices`, `/api/run/state`), which work whether or not connectors
+are on; connector tools use `/mcp`. Each run's inputs arrive as `JAVO_PARAM_<NAME>` variables; an
 answer-started run gets `key`, `answer` and `status` (`answered`, `declined` or `overdue`). Before pi
 starts, `blocks.agent` runs PowerShift's own `pi-setup.mjs` (from the pod's platform files,
 `/opt/javo/agents`) with `PI_CODING_AGENT_DIR` in the run folder, so pi gets the run's model (for a
@@ -187,6 +188,9 @@ only what comes with Python. The tests stand in for pi, so they run without a mo
 - **talk** asks four questions of each person (what matters, what the other needs, next steps in
   plain words, agree), at most three rounds and 16 questions in all, one reminder per unanswered
   question; owners of next steps are the two people. However a talk ends, both are told in one line.
+- **A message that only informs is a notice, never a question**: talk's ending, report-a-gap's
+  "filed" and meeting-follow-ups' "stopped asking" arrive on the Activity page with nothing to
+  answer (`tell_person`).
 - **People are named by their display names** in every question, context and summary: the owner's
   from the run's information, others' from Tapas's answer when they are first asked, kept in the
   workflow's state for later runs.
