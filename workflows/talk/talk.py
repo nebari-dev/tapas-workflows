@@ -42,7 +42,7 @@ YES = {"i agree", "agree", "accept", "yes"}
 CHANGE = {"change something", "change"}
 # A username on the platform (some platforms use email addresses), or owner.
 PERSON = re.compile(r"^([^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}|[a-z0-9][a-z0-9._-]{0,63})$")
-KEY = re.compile(r"^([a-z0-9-]{1,40}):(views|heard|steps|clarify|agree|end):([0-9]{1,2}):([01o])$")
+KEY = re.compile(r"^([a-z0-9-]{1,40}):(views|heard|steps|clarify|agree):([0-9]{1,2}):([01])$")
 FRAME = ("Frame the topic below neutrally, as step 1 of the agent's steps in SKILL.md says, without "
          "asking anyone anything. End your answer with only this JSON: {\"topic\": \"...\"}, at most 15 words.")
 COMMON = ("Two people have each said what matters to them and what the other needs (below). Without "
@@ -119,18 +119,16 @@ def question(rec, i, error=""):
     return q, blocks.clean(context, blocks.CONTEXT)
 
 
-def notice(rec, talk_id, to):
+def notice(rec):
     """The one line that tells a person how the talk ended, and what was agreed."""
-    q = blocks.clean(f"The talk on “{rec['topic']}” has ended. {rec['outcome']}", blocks.QUESTION)
-    context = ""
-    if rec["steps"]:
-        context = ("Next steps you both agreed to:\n" if rec["stage"] == "done" else "The last proposal:\n") + numbered(rec)
+    text = f"The talk on \u201c{rec['topic']}\u201d has ended. {rec['outcome']}"
+    steps = "; ".join(f"{s['what']} ({who(rec, s['owner'])}, by {s['due']})" for s in rec["steps"])
+    if steps and rec["stage"] == "done":
+        text += f" Agreed: {steps}."
+    elif steps:
         agreed = [who(rec, rec["people"][int(k)]) for k in rec["answers"].get("agree", {})]
-        if rec["stage"] != "done" and agreed:
-            context += f"\n\n{' and '.join(agreed)} agreed to it."
-    if to == "owner":
-        context += f"\n\nThe whole talk is in the summary talk-{talk_id}.md, in this workflow's runs."
-    return q, blocks.clean(context.strip(), blocks.CONTEXT) or None
+        text += f" The last proposal: {steps}." + (f" {' and '.join(agreed)} agreed to it." if agreed else "")
+    return blocks.clean(text, blocks.QUESTION).replace("\n", " ")
 
 
 def numbered(rec):
@@ -168,10 +166,8 @@ def send(b, talk_id, rec, asks):
         left.remove(a)
         if "end" in a:
             person = a["end"]
-            tag = str(rec["people"].index(person)) if person in rec["people"] else "o"
-            q, context = notice(rec, talk_id, person)
-            got = b.ask_person(person, q, context=context, choices=["OK"],
-                               key=f"{talk_id}:end:{rec['round']}:{tag}")
+            summary_file = blocks.output_dir() / f"talk-{talk_id}.md"
+            got = b.tell_person(person, notice(rec), link=blocks.file_link(summary_file) if person == "owner" else None)
         else:
             person = rec["people"][a["i"]]
             q, context = question(rec, a["i"], a["error"])
@@ -259,7 +255,7 @@ def answer(b, key, text, status, today, agent=None):
     The talk is written with the revision it was read at, so two answers that arrive together
     never undo each other; the questions go out once it is saved."""
     m = KEY.match(key or "")
-    if not m or m.group(4) == "o":
+    if not m:
         print(f"This talk is not waiting on the key {blocks.clean(key, 80)!r}; nothing changed.")
         return
     talk_id, stage, rnd, i = m.group(1), m.group(2), int(m.group(3)), int(m.group(4))

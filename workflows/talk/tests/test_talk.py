@@ -4,6 +4,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -106,14 +107,12 @@ class TalkTest(unittest.TestCase):
         text = talk.summary(rec)
         self.assertIn("Both accepted these next steps", text)
         self.assertIn("| Write the on-call handover notes | bob@example.com | 2026-12-24 |", text)
-        told = self.asked()[-3:]
-        self.assertEqual([q["person"] for q in told], [A, B, "owner"])
-        self.assertIn("has ended. Both accepted the next steps.", told[0]["question"])
-        self.assertIn("Write the on-call handover notes", told[0]["context"])
-        self.assertIn("talk-t1.md", told[2]["context"])
-        n = len(self.asked())
-        self.say(B, "OK")
-        self.assertEqual(len(self.asked()), n)
+        told = self.b.notices()
+        self.assertEqual([n["person"] for n in told], [A, B, "owner"])
+        self.assertIn("has ended. Both accepted the next steps.", told[0]["text"])
+        self.assertIn("Write the on-call handover notes (bob@example.com, by 2026-12-24)", told[0]["text"])
+        self.assertTrue(all("\n" not in n["text"] and len(n["text"]) <= 500 for n in told))
+        self.assertFalse(any(":end:" in q["key"] for q in self.asked()))
 
     def test_change_starts_another_round_and_old_answers_no_longer_count(self):
         self.through_steps()
@@ -343,6 +342,23 @@ class PlainWordsTest(unittest.TestCase):
         self.assertEqual([q["person"] for q in self.b.questions()[n:]], ["owner"])
 
 
+class EndNoticeTest(unittest.TestCase):
+    def test_in_a_run_the_owner_s_notice_links_to_the_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = pathlib.Path(d).resolve()
+            run = home / "jobs" / "talk" / "r1"
+            with unittest.mock.patch.dict(talk.blocks.os.environ, {"HOME": str(home), "JAVO_OUTPUT_DIR": str(run)}):
+                b = blocks.LocalBlocks(str(home / "state"), out=io.StringIO(), owner="alice", names=NAMES)
+                talk.start(b, "owner", "bob", "Support", DAY, talk_id="t1")
+                key = [q for q in b.questions() if q["person"] == "bob"][-1]["key"]
+                talk.answer(b, key, "", "declined", DAY)
+            told = {n["person"]: n for n in b.notices()}
+            self.assertEqual(set(told), {"owner", "bob"})
+            self.assertEqual(told["owner"]["link"], "/files/view?path=jobs/talk/r1/talk-t1.md")
+            self.assertIsNone(told["bob"]["link"])
+            self.assertIn("Bob Example declined to go on.", told["owner"]["text"])
+
+
 class LimitTest(unittest.TestCase):
     """Every question counts; at the limit the talk ends and both are told."""
 
@@ -361,11 +377,10 @@ class LimitTest(unittest.TestCase):
             rec = b.state_get("talk:t1")
             self.assertEqual(rec["stage"], "ended")
             self.assertIn(f"After {talk.MAX_ASKS} questions", rec["outcome"])
-            asks = [q for q in b.questions() if ":end:" not in q["key"]]
-            self.assertEqual(len(asks), talk.MAX_ASKS)
-            told = [q for q in b.questions() if ":end:" in q["key"]]
-            self.assertEqual([q["person"] for q in told], [A, B, "owner"])
-            self.assertTrue(all("has ended" in q["question"] for q in told))
+            self.assertEqual(len(b.questions()), talk.MAX_ASKS)
+            told = b.notices()
+            self.assertEqual([n["person"] for n in told], [A, B, "owner"])
+            self.assertTrue(all("has ended" in n["text"] for n in told))
 
 
 if __name__ == "__main__":

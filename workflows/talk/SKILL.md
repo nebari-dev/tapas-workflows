@@ -22,7 +22,8 @@ The talk has four stages, the same for both people:
 It ends when both agree (the next steps are the result), when one declines, when a question
 goes unanswered twice, after three rounds without agreement, or after 16 questions in all
 (every question counts, re-asks too). However it ends, both people are told in one line,
-with what was agreed or the last proposal, and the owner is told where the summary is.
+with what was agreed or the last proposal, as a notice with nothing to answer; the owner's
+links to the summary.
 
 People are named by their display names: the owner's from the run's information, each
 other person's from Tapas's answer when they are first asked (so the first question names
@@ -33,12 +34,14 @@ the other person by username only when Tapas has not named them yet).
 - **`ask_person`** (`POST /api/run/questions`): each question goes to one of the two, by
   username on the platform (or `owner`), who answers on their Activity page. A short
   question, the other person's words quoted in its `context`, a due date three days out,
-  and `accept`/`change` choices at the last stage. `access: {askPeople: true}` lets the
+  and `I agree`/`Change something` choices at the last stage. `access: {askPeople: true}` lets the
   copy ask people other than its owner;
 - **state** (`/api/run/state`): the talk so far, one key per talk, each write with the
   revision it read, so two answers that arrive together never undo each other;
 - the **`answer` trigger**: each answer (or decline, or overdue question) runs the task
   again with the inputs `key`, `answer` and `status`;
+- **`tell_person`** (`POST /api/run/notices`): the one-line notice that the talk ended, on
+  each person's Activity page with nothing to answer;
 - **`model: true`**: the run's agent uses the owner's model.
 
 No connector is needed. On your machine the building blocks are stood in for (below).
