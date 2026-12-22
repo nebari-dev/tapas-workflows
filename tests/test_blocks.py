@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "shared"))
@@ -101,14 +102,107 @@ class MCPTest(unittest.TestCase):
             with self.assertRaisesRegex(blocks.ToolError, "unknown tool"):
                 mcp.call("nope", {})
 
-    def test_tapas_blocks_send_the_building_block_arguments(self):
-        with blocks.MCP(self.url) as mcp:
-            b = blocks.TapasBlocks(mcp)
-            b.ask_person("bob", "Done?", choices=["done", "not yet"], due="2026-12-24", key="k-1")
-        self.assertEqual(
-            FakeMCP.calls[-1]["arguments"],
-            {"person": "bob", "question": "Done?", "choices": ["done", "not yet"], "due": "2026-12-24", "key": "k-1"},
-        )
+class FakeRunAPI(BaseHTTPRequestHandler):
+    """Tapas's /api/run routes as the agent helper serves them to a run."""
+
+    state = {}
+    asked = []
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status, body=None):
+        data = b"" if body is None else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n)) if n else None
+
+    def _key(self):
+        return urllib.parse.unquote(self.path.split("/api/run/state/", 1)[1])
+
+    def do_POST(self):
+        assert self.path == "/api/run/questions" and "Authorization" not in self.headers
+        body = self._body()
+        FakeRunAPI.asked.append(body)
+        self._send(201, {"id": f"q-{len(FakeRunAPI.asked)}", "state": "open", **body})
+
+    def do_GET(self):
+        if self.path.startswith("/api/run/state?"):
+            prefix = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("prefix", [""])[0]
+            keys = sorted(k for k in FakeRunAPI.state if k.startswith(prefix))
+            self._send(200, {"keys": keys, "items": [{"key": k, "rev": FakeRunAPI.state[k][1]} for k in keys]})
+            return
+        got = FakeRunAPI.state.get(self._key())
+        if got is None:
+            self._send(404, {"title": "Not Found", "status": 404})
+        else:
+            self._send(200, {"key": self._key(), "value": got[0], "rev": got[1]})
+
+    def do_PUT(self):
+        key, body = self._key(), self._body()
+        rev = FakeRunAPI.state.get(key, (None, 0))[1]
+        if "rev" in body and body["rev"] != rev:
+            self._send(409, {"title": "Conflict", "status": 409, "detail": "The key changed since you read it."})
+            return
+        FakeRunAPI.state[key] = (body["value"], rev + 1)
+        self._send(200, {"key": key, "value": body["value"], "rev": rev + 1})
+
+    def do_DELETE(self):
+        FakeRunAPI.state.pop(self._key(), None)
+        self._send(204)
+
+
+class TapasBlocksTest(unittest.TestCase):
+    """The building blocks through the run's helper: /api/run, with no token of the script's."""
+
+    def setUp(self):
+        FakeRunAPI.state, FakeRunAPI.asked = {}, []
+        self.server = HTTPServer(("127.0.0.1", 0), FakeRunAPI)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.b = blocks.TapasBlocks(f"http://127.0.0.1:{self.server.server_port}")
+
+    def test_ask_person_sends_only_what_is_given(self):
+        got = self.b.ask_person("bob", "Is it done?", context="From the weekly sync.", choices=["done", "not yet"],
+                                due="2026-12-24", key="m:0")
+        self.assertEqual(FakeRunAPI.asked, [{"person": "bob", "question": "Is it done?", "context": "From the weekly sync.",
+                                             "choices": ["done", "not yet"], "due": "2026-12-24", "key": "m:0"}])
+        self.assertEqual(got["id"], "q-1")
+        self.b.ask_person("owner", "Ok?")
+        self.assertEqual(FakeRunAPI.asked[-1], {"person": "owner", "question": "Ok?"})
+
+    def test_ask_person_refuses_what_tapas_would(self):
+        for kwargs in [{"question": "x" * 501}, {"question": "q", "context": "x" * 2001},
+                       {"question": "q", "choices": ["a"] * 9}, {"question": "q", "choices": ["x" * 101]},
+                       {"question": "q", "key": "k" * 201}]:
+            with self.assertRaises(ValueError):
+                self.b.ask_person("bob", **kwargs)
+        self.assertEqual(FakeRunAPI.asked, [])
+
+    def test_state_with_revisions(self):
+        self.assertIsNone(self.b.state_entry("talk:1"))
+        self.assertIsNone(self.b.state_get("talk:1"))
+        self.assertEqual(self.b.state_set("talk:1", {"stage": "views"}, rev=0), 1)
+        with self.assertRaises(blocks.Conflict):
+            self.b.state_set("talk:1", {"stage": "heard"}, rev=0)
+        self.assertEqual(self.b.state_entry("talk:1"), {"value": {"stage": "views"}, "rev": 1})
+        self.b.state_set("other", 2)
+        self.assertEqual(self.b.state_list("talk:"), ["talk:1"])
+        self.b.state_delete("talk:1")
+        self.b.state_delete("talk:1")
+        self.assertEqual(self.b.state_list(), ["other"])
+
+    def test_keys_tapas_would_refuse_are_refused_here(self):
+        for key in ["", ":x", "a/b", "x" * 129, "a b"]:
+            with self.assertRaises(ValueError):
+                self.b.state_get(key)
 
 
 class LocalBlocksTest(unittest.TestCase):
@@ -124,11 +218,53 @@ class LocalBlocksTest(unittest.TestCase):
             again.state_delete("talk:1")
             self.assertEqual(again.state_list(""), ["other"])
 
+    def test_revisions_work_as_tapas_s(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d)
+            self.assertEqual(b.state_set("k", 1, rev=0), 1)
+            with self.assertRaises(blocks.Conflict):
+                b.state_set("k", 2, rev=0)
+            self.assertEqual(b.state_set("k", 2, rev=1), 2)
+            self.assertEqual(b.state_entry("k"), {"value": 2, "rev": 2})
+
     def test_questions_are_recorded(self):
         with tempfile.TemporaryDirectory() as d:
             b = blocks.LocalBlocks(d, out=io.StringIO())
-            b.ask_person("alice", "Why?", key="k")
-            self.assertEqual(b.questions(), [{"person": "alice", "question": "Why?", "choices": None, "due": None, "key": "k"}])
+            b.ask_person("alice", "Why?", context="Because.", key="k")
+            self.assertEqual(b.questions(), [{"person": "alice", "question": "Why?", "context": "Because.",
+                                              "choices": None, "due": None, "key": "k"}])
+
+
+class UpdateTest(unittest.TestCase):
+    """update reads, changes and writes a key with its revision, again when another run wrote it."""
+
+    def test_a_clash_reads_again_and_retries(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d)
+            b.state_set("n", 1)
+            seen = []
+
+            def change(value):
+                seen.append(value)
+                if len(seen) == 1:
+                    b.state_set("n", 10)  # another run writes in between
+                return value + 1, f"from {value}"
+
+            self.assertEqual(blocks.update(b, "n", change), (11, "from 10"))
+            self.assertEqual(seen, [1, 10])
+            self.assertEqual(b.state_get("n"), 11)
+
+    def test_no_change_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d)
+            self.assertEqual(blocks.update(b, "n", lambda v: (None, "nothing")), (None, "nothing"))
+            self.assertIsNone(b.state_entry("n"))
+
+    def test_a_new_key_is_written_only_if_still_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d)
+            self.assertEqual(blocks.update(b, "n", lambda v: ((v or 0) + 1, None)), (1, None))
+            self.assertEqual(b.state_entry("n")["rev"], 1)
 
 
 FAKE_PI = """#!{python}
