@@ -5,7 +5,7 @@ them in the workflow's state and does the asking, with Tapas's building blocks:
 ask_person, state_* and the `answer` trigger. Answers are untrusted: only "done" closes an
 item, and keys that name no question this workflow asked change nothing.
 
-    pixi run follow-ups                      # in Tapas: start, answer or nudge, from the run's inputs
+    pixi run follow-ups                      # in Tapas: an answer (answer trigger) or a nudge (schedule)
     pixi run follow-ups start --meeting "Weekly sync" --items examples/items.json
     pixi run follow-ups nudge                # ask the owners whose items are due
     pixi run follow-ups answer --key weekly-sync-ab12cd:0 --answer done
@@ -142,13 +142,10 @@ def main(argv):
     mcp, b = blocks.connect()
     try:
         command = args.command
-        if command is None:  # a Tapas run: its trigger decides
-            given = blocks.inputs("meeting", "items", "key", "answer", "status")
+        if command is None:  # a Tapas run: an answer (the answer trigger) or the schedule
+            given = blocks.inputs("key", "answer", "status")
             if given["key"]:
                 command, args.key, args.answer, args.status = "answer", given["key"], given["answer"], given["status"]
-            elif given["items"]:
-                command, args.meeting = "start", given["meeting"]
-                items = json.loads(given["items"])
             else:
                 command = "nudge"
         elif command == "start":

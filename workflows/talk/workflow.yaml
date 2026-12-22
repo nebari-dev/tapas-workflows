@@ -12,12 +12,3 @@ inputs:
   - name: topic
     type: string
     description: What the two see differently, in neutral words, such as "Who covers support over the holidays".
-  - name: key
-    type: string
-    description: Set by the answer trigger, the key of the question answered.
-  - name: answer
-    type: string
-    description: Set by the answer trigger, the person's answer.
-  - name: status
-    type: string
-    description: Set by the answer trigger, answered, declined or overdue.

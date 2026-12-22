@@ -4,22 +4,6 @@ triggers:
     cron: "0 9 * * 1-5"      # a suggestion: pick your own time and time zone when you install
     timeZone: Europe/London
   - kind: answer             # Tapas building block (in progress): runs again when an owner answers
-inputs:
-  - name: meeting
-    type: string
-    description: The meeting's name, as the questions to owners will say it. Filled in by the agent when it starts a meeting's follow-ups.
-  - name: items
-    type: string
-    description: The action items as JSON, [{"owner", "what", "due"}]. Filled in by the agent from the transcript; empty on scheduled runs.
-  - name: key
-    type: string
-    description: Set by the answer trigger, the key of the question answered.
-  - name: answer
-    type: string
-    description: Set by the answer trigger, the owner's answer.
-  - name: status
-    type: string
-    description: Set by the answer trigger, answered, declined or overdue.
 access:
   calls:
     - gdrive__search_files
