@@ -207,6 +207,9 @@ class TapasBlocks:
     answered, declined or overdue, a workflow with the answer trigger runs again with the
     question's key, the answer and its status as inputs. state_* keep JSON per installed
     copy, each write with an optional revision (rev 0: only if the key is new).
+
+    People are named by their display names: ask_person answers the asked person's
+    (personName), and owner_name is the copy's owner's (from GET /api/run).
     """
 
     def __init__(self, base=None, timeout=60):
@@ -241,6 +244,12 @@ class TapasBlocks:
                 body[name] = value
         return self._call("POST", "/api/run/questions", body)
 
+    def owner_name(self):
+        """The copy's owner's display name, else their username."""
+        got = self._call("GET", "/api/run") or {}
+        owner = got.get("owner") or {}
+        return clean(owner.get("displayName") or owner.get("username"), 100) or "owner"
+
     def _state(self, key):
         return "/api/run/state/" + urllib.parse.quote(check_key(key), safe="")
 
@@ -271,8 +280,10 @@ class LocalBlocks:
     revisions, as Tapas keeps them), questions printed and kept in <folder>/questions.jsonl.
     Answer one with the workflow's `answer` command to play the person's part."""
 
-    def __init__(self, folder=".local", out=None):
+    def __init__(self, folder=".local", out=None, owner=None, names=None):
         self.folder = pathlib.Path(folder)
+        self.owner = owner or os.environ.get("USER") or "owner"
+        self.names = names or {}
         self.folder.mkdir(parents=True, exist_ok=True)
         self.state_file = self.folder / "state.json"
         self.questions_file = self.folder / "questions.jsonl"
@@ -292,7 +303,12 @@ class LocalBlocks:
         extra = f" [{' / '.join(choices)}]" if choices else ""
         more = f"\n\n{context}" if context else ""
         print(f"\nQuestion for {person} (key {key}, due {due}){extra}:\n{question}{more}\n", file=self.out)
-        return {"id": f"local-{len(self.questions())}", "key": key, "state": "open"}
+        who = self.owner if person == "owner" else person
+        return {"id": f"local-{len(self.questions())}", "key": key, "state": "open",
+                "personName": self.names.get(who, who)}
+
+    def owner_name(self):
+        return self.names.get(self.owner, self.owner)
 
     def questions(self):
         if not self.questions_file.exists():

@@ -130,9 +130,13 @@ class FakeRunAPI(BaseHTTPRequestHandler):
         assert self.path == "/api/run/questions" and "Authorization" not in self.headers
         body = self._body()
         FakeRunAPI.asked.append(body)
-        self._send(201, {"id": f"q-{len(FakeRunAPI.asked)}", "state": "open", **body})
+        name = {"owner": "Alice Example", "bob": "Bob Example"}.get(body["person"], body["person"])
+        self._send(201, {"id": f"q-{len(FakeRunAPI.asked)}", "state": "open", "personName": name, **body})
 
     def do_GET(self):
+        if self.path == "/api/run":
+            self._send(200, {"workflow": "talk", "owner": {"username": "alice", "displayName": "Alice Example"}})
+            return
         if self.path.startswith("/api/run/state?"):
             prefix = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("prefix", [""])[0]
             keys = sorted(k for k in FakeRunAPI.state if k.startswith(prefix))
@@ -174,9 +178,12 @@ class TapasBlocksTest(unittest.TestCase):
                                 due="2026-12-24", key="m:0")
         self.assertEqual(FakeRunAPI.asked, [{"person": "bob", "question": "Is it done?", "context": "From the weekly sync.",
                                              "choices": ["done", "not yet"], "due": "2026-12-24", "key": "m:0"}])
-        self.assertEqual(got["id"], "q-1")
+        self.assertEqual((got["id"], got["personName"]), ("q-1", "Bob Example"))
         self.b.ask_person("owner", "Ok?")
         self.assertEqual(FakeRunAPI.asked[-1], {"person": "owner", "question": "Ok?"})
+
+    def test_the_owner_s_name(self):
+        self.assertEqual(self.b.owner_name(), "Alice Example")
 
     def test_ask_person_refuses_what_tapas_would(self):
         for kwargs in [{"question": "x" * 501}, {"question": "q", "context": "x" * 2001},
@@ -226,6 +233,14 @@ class LocalBlocksTest(unittest.TestCase):
                 b.state_set("k", 2, rev=0)
             self.assertEqual(b.state_set("k", 2, rev=1), 2)
             self.assertEqual(b.state_entry("k"), {"value": 2, "rev": 2})
+
+    def test_names_as_tapas_gives_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), owner="alice", names={"alice": "Alice Example", "bob": "Bob Example"})
+            self.assertEqual(b.owner_name(), "Alice Example")
+            self.assertEqual(b.ask_person("owner", "Ok?")["personName"], "Alice Example")
+            self.assertEqual(b.ask_person("bob", "Ok?")["personName"], "Bob Example")
+            self.assertEqual(b.ask_person("carol", "Ok?")["personName"], "carol")
 
     def test_questions_are_recorded(self):
         with tempfile.TemporaryDirectory() as d:
