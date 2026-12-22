@@ -89,7 +89,9 @@ def due_question(rec, item):
 
 def nudge(b, today):
     """Asks every owner whose item is due and has no question waiting. Each meeting is
-    claimed first (its items marked as asked, written with its revision), then asked."""
+    claimed first (its items marked as asked, written with its revision), then asked.
+    Answers the names of the people asked, one per item."""
+    asked = []
     for state_key in b.state_list(PREFIX):
         meeting_id = state_key[len(PREFIX):]
 
@@ -117,8 +119,10 @@ def nudge(b, today):
             continue
         names = {}
         for n, a in asks:
-            name = send(b, state_key, n, a)
+            name, direct = send(b, state_key, n, a)
             if name:
+                asked.append(name)
+            if name and direct:
                 names[n] = name
         if names:
             def keep(rec):
@@ -130,24 +134,28 @@ def nudge(b, today):
                 return rec, None
 
             blocks.update(b, state_key, keep)
+    return asked
+
+
+def named(got, person):
+    return blocks.clean((got or {}).get("personName"), 100).replace("\n", " ") or person
 
 
 def send(b, state_key, n, a):
-    """Asks one owner, and answers their display name as Tapas gave it (personName). Someone
-    the platform cannot ask (no such username, or too many open questions) is asked about
-    through the workflow's owner instead; if that fails too, the item is no longer marked as
-    asked, so a later run tries again."""
+    """Asks one owner, and answers the display name of whoever was asked (personName) and
+    whether it was the item's owner. Someone the platform cannot ask (no such username, or
+    too many open questions) is asked about through the workflow's owner instead; if that
+    fails too, the item is no longer marked as asked, so a later run tries again."""
     try:
-        got = b.ask_person(**a)
-        return blocks.clean((got or {}).get("personName"), 100).replace("\n", " ")
+        return named(b.ask_person(**a), a["person"]), True
     except blocks.ToolError as e:
         why = str(e)
     if a["person"] != "owner":
         try:
-            b.ask_person(**{**a, "person": "owner",
-                            "context": blocks.clean(f"PowerShift could not ask {a['person']}: {why}\n\n{a['context']}",
-                                                    blocks.CONTEXT)})
-            return None
+            got = b.ask_person(**{**a, "person": "owner",
+                                  "context": blocks.clean(f"PowerShift could not ask {a['person']}: {why}\n\n{a['context']}",
+                                                          blocks.CONTEXT)})
+            return named(got, "owner"), False
         except blocks.ToolError as e:
             why = str(e)
     print(f"Could not ask about {state_key} item {n}: {why}")
@@ -159,6 +167,10 @@ def send(b, state_key, n, a):
         return rec, None
 
     blocks.update(b, state_key, unclaim)
+    return None, False
+
+
+NOTHING = "Nothing to do: no question is waiting on that answer."
 
 
 def answer(b, key, text, status, today):
@@ -166,35 +178,42 @@ def answer(b, key, text, status, today):
     m = KEY.match(key or "")
     if not m:
         print(f"No question of this workflow has the key {blocks.clean(key, 80)!r}; nothing changed.")
+        b.set_result(NOTHING)
         return
     n = int(m.group(2))
 
     def change(rec):
         if not isinstance(rec, dict) or n >= len(rec.get("items", [])):
-            return None, (f"No question of this workflow has the key {key!r}; nothing changed.", None)
+            return None, (f"No question of this workflow has the key {key!r}; nothing changed.", None, NOTHING)
         item = rec["items"][n]
         if item["status"] != "open" or not item["pending"]:
-            return None, ("That question was already answered; nothing changed.", None)
+            return None, ("That question was already answered; nothing changed.", None, NOTHING)
         item["pending"] = False
+        name, what = item.get("owner_name") or item["owner"], f"\u201c{item['what']}\u201d"
         word = blocks.clean(text, 50).lower()
         if status == "answered" and word == "done":
             item["status"], item["done_on"] = "done", today.isoformat()
-        elif status == "declined":
+            return rec, ("", None, f"{name}: done, {what}.")
+        if status == "declined":
             item["status"] = "declined"
-        elif item["asked"] >= MAX_ASKS:
+            return rec, ("", None, f"{name} declined {what}; not asking again.")
+        if item["asked"] >= MAX_ASKS:
             item["status"] = "stopped"
-            return rec, ("", (f"Stopped asking {item.get('owner_name') or item['owner']} about \u201c{item['what']}\u201d "
-                              f"(from \u201c{rec['meeting']}\u201d) after {MAX_ASKS} questions without a done."))
-        else:
-            wait = 0 if status == "overdue" else ASK_DAYS
-            item["next_ask"] = (today + datetime.timedelta(days=wait)).isoformat()
-        return rec, ("", None)
+            tell = (f"Stopped asking {name} about {what} (from \u201c{rec['meeting']}\u201d) after {MAX_ASKS} "
+                    "questions without a done.")
+            return rec, ("", tell, tell)
+        if status == "overdue":
+            item["next_ask"] = today.isoformat()
+            return rec, ("", None, f"No answer from {name} about {what}. Asking again at the next run.")
+        item["next_ask"] = (today + datetime.timedelta(days=ASK_DAYS)).isoformat()
+        return rec, ("", None, f"{name}: not yet, {what}. Asking again on {item['next_ask']}.")
 
-    _, (note, tell) = blocks.update(b, PREFIX + m.group(1), change)
+    _, (note, tell, line) = blocks.update(b, PREFIX + m.group(1), change)
     if note:
         print(note)
     if tell:
         b.tell_person("owner", blocks.clean(tell, blocks.QUESTION))
+    b.set_result(line)
 
 
 def scan(b, agent, today):
@@ -217,19 +236,34 @@ def scan(b, agent, today):
         return {"since": today.isoformat(), "seen": (seen + [m["file_id"] for m in new])[-SEEN:]}, new
 
     _, new = blocks.update(b, SCAN, mark)
+    recorded = []
     for m in new:
         try:
             print(f"Recorded {start(b, m.get('meeting'), m.get('items'), today)}.")
+            recorded.append(blocks.clean(m.get("meeting"), 100).replace("\n", " ") or "a meeting")
         except ValueError as e:
             print(f"Transcript {m['file_id']}: its items were not recorded: {e}")
+    return recorded
 
 
 def run(b, agent, today):
     """A scheduled or started run: ask owners whose items are due, then look for new
     transcripts, then ask about any new item already due."""
-    nudge(b, today)
-    scan(b, agent, today)
-    nudge(b, today)
+    asked = nudge(b, today)
+    found = scan(b, agent, today)
+    asked += nudge(b, today)
+    b.set_result(run_result(asked, found))
+
+
+def run_result(asked, found):
+    """The one line people see for a scheduled or started run."""
+    parts = []
+    if asked:
+        people = " and ".join(dict.fromkeys(asked))
+        parts.append(f"Asked {people} whether their item{'s are' if len(asked) > 1 else ' is'} done.")
+    if found:
+        parts.append(f"Found {len(found)} new meeting{'s' if len(found) > 1 else ''}: {', '.join(found)}.")
+    return " ".join(parts) or "Nothing was due and there were no new meetings."
 
 
 def report(b):
@@ -268,7 +302,7 @@ def main(argv):
     if command == "start":
         with open(args.items) as f:
             print(f"Recorded as {start(b, args.meeting, json.load(f), args.today)}.")
-        nudge(b, args.today)
+        b.set_result(run_result(nudge(b, args.today), [blocks.clean(args.meeting, 100)]))
     elif command == "answer":
         answer(b, args.key, args.answer, args.status or "answered", args.today)
     elif command == "nudge":

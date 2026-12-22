@@ -178,6 +178,33 @@ class NamesTest(unittest.TestCase):
             self.assertIn("| Book the room for the offsite | carol@example.com |", followups.report(b))
 
 
+class ResultTest(unittest.TestCase):
+    """Each run sets the one plain line people see for it, with names."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO(), names={"bob@example.com": "Bob Example"})
+        followups.start(self.b, "Weekly sync", ITEMS, DAY, meeting_id="w1")
+
+    def test_a_run_says_whom_it_asked_and_what_it_found(self):
+        found = [{"file_id": "f9", "meeting": "Planning", "items": [{"owner": "dana", "what": "x", "due": "2026-12-30"}]}]
+        followups.run(self.b, lambda instructions, data: found, days(1))
+        self.assertEqual(self.b.result(), "Asked Bob Example whether their item is done. Found 1 new meeting: Planning.")
+        followups.run(self.b, lambda instructions, data: [], days(1))
+        self.assertEqual(self.b.result(), "Nothing was due and there were no new meetings.")
+
+    def test_an_answer_says_what_it_recorded(self):
+        followups.nudge(self.b, days(1))
+        followups.answer(self.b, "w1:0", "not yet", "answered", days(1))
+        self.assertEqual(self.b.result(), "Bob Example: not yet, \u201cSend the draft budget to alice\u201d. Asking again on 2026-12-25.")
+        followups.nudge(self.b, days(3))
+        followups.answer(self.b, "w1:0", "done", "answered", days(3))
+        self.assertEqual(self.b.result(), "Bob Example: done, \u201cSend the draft budget to alice\u201d.")
+        followups.answer(self.b, "w1:0", "done", "answered", days(3))
+        self.assertEqual(self.b.result(), "Nothing to do: no question is waiting on that answer.")
+
+
 class ScanTest(unittest.TestCase):
     """The run's agent finds new transcripts and pulls out their items; the script records them."""
 
