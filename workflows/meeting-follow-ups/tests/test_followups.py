@@ -1,0 +1,125 @@
+import datetime
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+import blocks  # noqa: E402
+import followups  # noqa: E402
+
+DAY = datetime.date(2026, 12, 22)
+ITEMS = json.loads((HERE / "examples" / "items.json").read_text())
+
+
+def days(n):
+    return DAY + datetime.timedelta(days=n)
+
+
+class FollowUpsTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO())
+
+    def start(self):
+        return followups.start(self.b, "Weekly sync", ITEMS, DAY, meeting_id="weekly-sync-1")
+
+    def test_start_records_who_owes_what_by_when_and_asks_nobody_before_the_due_date(self):
+        self.start()
+        rec = self.b.state_get("meeting:weekly-sync-1")
+        self.assertEqual(rec["meeting"], "Weekly sync")
+        self.assertEqual([(i["owner"], i["due"], i["status"]) for i in rec["items"]],
+                         [("bob@example.com", "2026-12-23", "open"), ("carol@example.com", "2026-12-28", "open")])
+        self.assertEqual(self.b.questions(), [])
+
+    def test_on_the_due_date_the_owner_is_asked_once(self):
+        self.start()
+        followups.nudge(self.b, days(1))
+        followups.nudge(self.b, days(1))
+        q = self.b.questions()
+        self.assertEqual(len(q), 1)
+        self.assertEqual(q[0]["person"], "bob@example.com")
+        self.assertEqual(q[0]["choices"], ["done", "not yet"])
+        self.assertEqual(q[0]["key"], "weekly-sync-1:0")
+        self.assertEqual(q[0]["due"], "2026-12-25")
+        self.assertIn("Send the draft budget to alice", q[0]["question"])
+        self.assertIn("Is it done?", q[0]["question"])
+
+    def test_done_closes_the_item(self):
+        self.start()
+        followups.nudge(self.b, days(1))
+        followups.answer(self.b, "weekly-sync-1:0", "done", "answered", days(1))
+        followups.nudge(self.b, days(9))
+        item = self.b.state_get("meeting:weekly-sync-1")["items"][0]
+        self.assertEqual((item["status"], item["done_on"]), ("done", "2026-12-23"))
+        self.assertEqual([q["person"] for q in self.b.questions()], ["bob@example.com", "carol@example.com"])
+
+    def test_not_yet_asks_again_after_a_few_days_until_done(self):
+        self.start()
+        followups.nudge(self.b, days(1))
+        followups.answer(self.b, "weekly-sync-1:0", "not yet", "answered", days(1))
+        followups.nudge(self.b, days(2))
+        self.assertEqual(len(self.b.questions()), 1)
+        followups.nudge(self.b, days(3))
+        self.assertEqual([q["key"] for q in self.b.questions()], ["weekly-sync-1:0", "weekly-sync-1:0"])
+
+    def test_an_overdue_question_is_asked_again_and_a_declined_one_stops(self):
+        self.start()
+        followups.nudge(self.b, days(1))
+        followups.answer(self.b, "weekly-sync-1:0", "", "overdue", days(3))
+        followups.nudge(self.b, days(3))
+        self.assertEqual(len(self.b.questions()), 2)
+        followups.answer(self.b, "weekly-sync-1:0", "", "declined", days(4))
+        followups.nudge(self.b, days(9))
+        self.assertEqual(self.b.state_get("meeting:weekly-sync-1")["items"][0]["status"], "declined")
+        self.assertEqual([q["person"] for q in self.b.questions()].count("bob@example.com"), 2)
+
+    def test_asking_stops_after_the_limit(self):
+        self.start()
+        for n in range(1, 40, 2):
+            followups.nudge(self.b, days(n))
+            followups.answer(self.b, "weekly-sync-1:0", "not yet", "answered", days(n))
+        item = self.b.state_get("meeting:weekly-sync-1")["items"][0]
+        self.assertEqual((item["status"], item["asked"]), ("stopped", followups.MAX_ASKS))
+
+    def test_unknown_or_forged_keys_change_nothing(self):
+        self.start()
+        before = self.b.state_get("meeting:weekly-sync-1")
+        for key in ["nope:0", "weekly-sync-1:9", "weekly-sync-1:x", "../x:0", ""]:
+            followups.answer(self.b, key, "done", "answered", DAY)
+        self.assertEqual(self.b.state_get("meeting:weekly-sync-1"), before)
+
+    def test_an_answer_to_a_question_not_asked_changes_nothing(self):
+        self.start()
+        followups.answer(self.b, "weekly-sync-1:0", "done", "answered", DAY)
+        self.assertEqual(self.b.state_get("meeting:weekly-sync-1")["items"][0]["status"], "open")
+
+    def test_bad_items_are_refused_with_what_to_fix(self):
+        bad = [
+            ([], "at least one"),
+            ([{"owner": "bob@example.com", "what": "", "due": "2026-12-23"}], r"items\[0\].what"),
+            ([{"owner": "not an owner!", "what": "x", "due": "2026-12-23"}], r"items\[0\].owner"),
+            ([{"owner": "bob@example.com", "what": "x", "due": "tomorrow"}], r"items\[0\].due"),
+            ([{"owner": "bob@example.com", "what": "x", "due": "2026-12-23", "extra": 1}], r"items\[0\]"),
+        ]
+        for items, msg in bad:
+            with self.assertRaisesRegex(ValueError, msg):
+                followups.start(self.b, "M", items, DAY)
+
+    def test_the_report_lists_every_item_with_its_state(self):
+        self.start()
+        followups.nudge(self.b, days(1))
+        followups.answer(self.b, "weekly-sync-1:0", "done", "answered", days(1))
+        text = followups.report(self.b)
+        self.assertIn("## Weekly sync", text)
+        self.assertIn("| Send the draft budget to alice | bob@example.com | 2026-12-23 | done 2026-12-23 |", text)
+        self.assertIn("| Book the room for the offsite | carol@example.com | 2026-12-28 | open |", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

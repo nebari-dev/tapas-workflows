@@ -1,0 +1,12 @@
+[workspace]
+name = "meeting-follow-ups"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[dependencies]
+python = "==3.13.18"
+
+[tasks]
+# What Tapas runs: start (with items), answer (on the answer trigger) or nudge (on the schedule).
+follow-ups = "python followups.py"
+test = "python -m unittest discover -s tests -v"

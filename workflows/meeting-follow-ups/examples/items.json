@@ -1,0 +1,4 @@
+[
+  {"owner": "bob@example.com", "what": "Send the draft budget to alice", "due": "2026-12-23"},
+  {"owner": "carol@example.com", "what": "Book the room for the offsite", "due": "2026-12-28"}
+]
