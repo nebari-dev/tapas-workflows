@@ -1,11 +1,15 @@
+import datetime
+import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 
+import blocks  # noqa: E402
 import report  # noqa: E402
 
 DRAFT = json.loads((HERE / "examples" / "draft.json").read_text())
@@ -76,13 +80,70 @@ class FileTest(unittest.TestCase):
         self.assertEqual(len(mcp.calls), 1)
 
 
-class InputsTest(unittest.TestCase):
-    def test_a_run_s_inputs_make_a_draft(self):
-        env = {"title": "T", "details": "D", "kind": "", "repo": "example-org/widgets", "channel": "C1",
-               "reporter": "", "link": ""}
-        self.assertEqual(report.draft_from_inputs(env), {
-            "kind": "bug", "title": "T", "body": "D", "repo": "example-org/widgets", "channel": "C1",
-            "reporter": "the owner of this workflow", "link": ""})
+DAY = datetime.date(2026, 12, 22)
+REPORT = "The CSV export of the orders table leaves out the last row."
+AGENT_DRAFT = {"kind": "bug", "title": "Export to CSV drops the last row", "body": "## What happened\n\nThe last row is missing."}
+
+
+class RunTest(unittest.TestCase):
+    """A run: the agent drafts, the owner approves the exact draft, then it is filed."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.b = blocks.LocalBlocks(d.name, out=io.StringIO())
+        self.given = []
+
+    def agent(self, answer):
+        def run(instructions, data):
+            self.given.append(data)
+            return answer
+        return run
+
+    def start(self, answer=AGENT_DRAFT):
+        return report.start(self.b, self.agent(answer), REPORT, "example-org/widgets", "C0123ABCD", "alice", DAY,
+                            report_id="r1")
+
+    def test_the_agent_drafts_and_the_owner_is_asked_to_approve_that_exact_draft(self):
+        self.start()
+        self.assertEqual(self.given, [{"report": REPORT, "reporter": "alice"}])
+        q = self.b.questions()[0]
+        self.assertEqual((q["person"], q["choices"], q["key"], q["due"]), ("owner", ["file it", "cancel"], "r1", "2026-12-29"))
+        self.assertIn("example-org/widgets", q["question"])
+        self.assertIn("Export to CSV drops the last row", q["question"])
+        self.assertIn("The last row is missing.", q["question"])
+        self.assertEqual(self.b.state_get("report:r1")["title"], "Export to CSV drops the last row")
+
+    def test_a_draft_that_fails_the_checks_asks_nobody(self):
+        with self.assertRaises(ValueError):
+            self.start(dict(AGENT_DRAFT, title="two\nlines"))
+        with self.assertRaises(ValueError):
+            self.start(["not", "a", "draft"])
+        self.assertEqual(self.b.questions(), [])
+
+    def test_only_file_it_files_and_posts(self):
+        self.start()
+        mcp = FakeMCP({"html_url": "https://github.com/example-org/widgets/issues/42"})
+        report.on_answer(self.b, mcp, "r1", "file it", "answered")
+        self.assertEqual([t for t, _ in mcp.calls], [report.ISSUE, report.SEND])
+        self.assertEqual(mcp.calls[0][1]["title"], "Export to CSV drops the last row")
+        self.assertIsNone(self.b.state_get("report:r1"))
+
+    def test_cancel_decline_or_no_answer_sends_nothing(self):
+        for answer, status in [("cancel", "answered"), ("", "declined"), ("", "overdue")]:
+            self.start()
+            mcp = FakeMCP({})
+            report.on_answer(self.b, mcp, "r1", answer, status)
+            self.assertEqual(mcp.calls, [])
+            self.assertIsNone(self.b.state_get("report:r1"))
+
+    def test_an_unknown_key_sends_nothing(self):
+        self.start()
+        mcp = FakeMCP({})
+        for key in ["r2", "", "../r1", "report:r1"]:
+            report.on_answer(self.b, mcp, key, "file it", "answered")
+        self.assertEqual(mcp.calls, [])
+        self.assertIsNotNone(self.b.state_get("report:r1"))
 
 
 if __name__ == "__main__":

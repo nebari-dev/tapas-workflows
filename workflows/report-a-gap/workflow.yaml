@@ -1,17 +1,11 @@
 task: report
 triggers:
-  - kind: schedule           # no cron: it runs when you start it
+  - kind: schedule           # no cron: it runs when you start it with a report
+  - kind: answer             # Tapas building block (in progress): your approval files it
 inputs:
-  - name: title
+  - name: report
     type: string
-    description: The issue's title, one line.
-  - name: details
-    type: string
-    description: What happened and what you expected (a bug), or what is missing and why it matters (a feature).
-  - name: kind
-    type: string
-    default: bug
-    description: bug or feature.
+    description: The bug or missing feature in your own words. The run's agent drafts the issue; you approve the exact draft before anything goes out.
   - name: repo
     type: string
     description: The GitHub repository to file it in, as owner/name.
@@ -21,9 +15,6 @@ inputs:
   - name: reporter
     type: string
     description: Your name, as the issue should credit it.
-  - name: link
-    type: string
-    description: Optional https link back to where the gap was reported.
 access:
   calls:
     - github__issue_write

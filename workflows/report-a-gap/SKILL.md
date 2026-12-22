@@ -2,7 +2,7 @@
 name: report-a-gap
 description: Turns a bug or feature request told in plain words into a GitHub issue and a Slack post linking to it. Drafts it with you first; nothing goes out until you approve it.
 license: Apache-2.0
-compatibility: Needs a GitHub and a Slack connection (MCP tools issue_write, search_issues and slack_send_message) and Python through pixi.
+compatibility: Needs a GitHub and a Slack connection (MCP tools issue_write, search_issues and slack_send_message), Python through pixi, and in a Tapas run Tapas's ask_person and state tools with the answer trigger and a model for the run's agent (pi).
 ---
 
 # Report a gap
@@ -13,20 +13,40 @@ it in a Slack channel so the team sees it.
 
 ## Tapas building blocks it uses
 
-Only what Tapas has today:
-
 - the **GitHub connector**: `github__issue_write` (a write) and `github__search_issues` (a read);
 - the **Slack connector**: `slack__slack_send_message` (a write);
-- approval of connector writes: in Tapas every write tool only proposes the call, and the
-  person approves it, with the exact values, in the browser.
+- in a chat, approval of connector writes: every write tool only proposes the call, and
+  the person approves it, with the exact values, in the browser (Tapas has this today);
+- in a run, **`ask_person`**, **`state_*`** and the **`answer` trigger**: nobody is there
+  to approve a run's writes as they happen, so the run asks the person who installed it to
+  approve the exact draft first (being added to Tapas).
 
-## Steps (for the agent)
+## How a run works
+
+The task `report` (`python report.py`) runs twice per report:
+
+1. **Started with `report`** (your words), `repo`, `channel` and `reporter`: the run's
+   agent drafts the issue (step 2 below): `pi -p` with this file as part of its system
+   prompt and no tools at all (`--no-tools --no-mcp`), its session in
+   `$JAVO_RUN_DIR/agent`, which the run's page shows as a chat. In a Tapas run, Tapas's own
+   `pi-setup.mjs` points pi at the run's model first. The script checks the draft, keeps it
+   in the workflow's state and asks you (`ask_person`, to `owner`) to approve that exact
+   text: `file it` or `cancel`. Nothing goes out.
+2. **Your answer** (the `answer` trigger): only `file it` files the issue and posts its
+   link; `cancel`, a decline or no answer within a week drops the draft.
+
+A run needs a model for its agent. Tapas does not give job runs one yet (see the
+repository's README): until it does, use this workflow from a chat, as below.
+
+## Steps (for the agent, in a chat)
 
 1. **Listen.** Ask what happened, or what is missing. Then ask only for what you still
    need: for a bug, what they expected and how to see it happen; for a feature, who needs
    it and what it would let them do. Never invent steps, versions or numbers they did not
    give. Ask which repository (`owner/name`) and which Slack channel, unless they said.
-2. **Draft.** Write a JSON file like `examples/draft.json`:
+2. **Draft.** In a run, draft from the report alone, ask nothing, and answer with only
+   `kind`, `title` and `body` as JSON. In a chat, write a JSON file like
+   `examples/draft.json`:
    - `kind`: `bug` or `feature`;
    - `title`: one line, at most 120 characters, saying the problem (not the fix);
    - `body`: Markdown. A bug has `## What happened`, `## What I expected` and `## Steps`;
@@ -47,9 +67,6 @@ Only what Tapas has today:
    `slack_send_message` to the channel. In Tapas this waits for approval too.
 6. **Tell them** the issue's address and that it was posted, or what was refused and why.
 
-In a Tapas run started with the inputs filled in (`title`, `details`, `kind`, `repo`,
-`channel`, `reporter`, `link`), the task `report` does steps 4 and 5 itself: the person
-wrote the text and started the run, and approved its two calls once when installing.
 
 ## Rules
 

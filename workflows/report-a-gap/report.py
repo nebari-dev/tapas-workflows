@@ -1,21 +1,30 @@
 """File a bug or feature request as a GitHub issue, then post its link in a Slack channel.
 
-The draft (kind, title, body, repo, channel, reporter, link) is written by the person or
-their agent, as SKILL.md says. This script checks it, files it and posts it: no model call.
+The draft (kind, title, body, repo, channel, reporter, link) is written by an agent from
+the person's own words, as SKILL.md says; this script checks it, files it and posts it.
 
-    pixi run report                                    # in Tapas: the run's inputs (JAVO_PARAM_*)
+In a Tapas run (the task `report`), the run's agent (pi, with SKILL.md) drafts from the
+`report` input, the owner is asked to approve that exact draft (ask_person), and only their
+"file it" (the `answer` trigger) files the issue and posts it.
+
+    pixi run report                                    # in Tapas: draft and ask, or file on approval
     pixi run preview examples/draft.json               # what would go out; sends nothing
     python report.py file DRAFT.json                   # file and post through TAPAS_MCP_URL
     python report.py slack DRAFT.json --issue-url URL  # post only, once an approved issue exists
 """
 
 import argparse
+import datetime
 import json
+import pathlib
 import re
+import secrets
 import sys
 import urllib.parse
 
 import blocks
+
+HERE = pathlib.Path(__file__).resolve().parent
 
 # Tool names as a Tapas install names its connectors by default (<connector>__<tool>).
 # If an admin named a connector otherwise, change these and workflow.yaml together.
@@ -23,6 +32,12 @@ ISSUE = "github__issue_write"
 SEND = "slack__slack_send_message"
 KINDS = {"bug": ("bug", "bug report"), "feature": ("enhancement", "feature request")}
 REPO = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})$")
+RUN_KEY = re.compile(r"^[a-z0-9]{1,32}$")
+APPROVE = ["file it", "cancel"]
+DRAFT = ("Draft the issue for the report below, as step 2 of the agent's steps in SKILL.md says, "
+         "without asking anyone anything and without inventing facts the report does not give. "
+         "End your answer with only this JSON: {\"kind\": \"bug or feature\", \"title\": \"...\", "
+         "\"body\": \"Markdown\"}.")
 CHANNEL = re.compile(r"^[CGD][A-Z0-9]{2,20}$")
 
 
@@ -100,16 +115,63 @@ def post(mcp, draft, url):
     mcp.call(SEND, {"channel_id": check_channel(draft.get("channel")), "message": slack_text(draft, url)})
 
 
-def draft_from_inputs(values):
-    return {
-        "kind": values["kind"] or "bug",
-        "title": values["title"],
-        "body": values["details"],
-        "repo": values["repo"],
-        "channel": values["channel"],
-        "reporter": values["reporter"] or "the owner of this workflow",
-        "link": values["link"],
-    }
+def start(b, agent, text, repo, channel, reporter, today, report_id=None):
+    """The agent drafts from the person's words; the owner is asked to approve that exact
+    draft. Nothing goes out here."""
+    text = blocks.clean(text, 8000)
+    if not text:
+        raise ValueError("report must say, in plain words, what is broken or missing")
+    reporter = blocks.clean(reporter, 80).replace("\n", " ")
+    got = agent(DRAFT, {"report": text, "reporter": reporter})
+    if not isinstance(got, dict):
+        raise ValueError("the agent's draft is not an object with kind, title and body")
+    draft = {"kind": got.get("kind"), "title": got.get("title", ""), "body": got.get("body", ""),
+             "repo": repo, "channel": check_channel(channel), "reporter": reporter, "link": ""}
+    i = issue(draft)
+    report_id = report_id or secrets.token_hex(4)
+    b.state_set(f"report:{report_id}", draft)
+    b.ask_person(
+        "owner",
+        f"File this {KINDS[draft['kind']][1]} in {i['owner']}/{i['repo']} and post its link in Slack "
+        f"({draft['channel']})?\n\n{i['title']}\n\n{i['body']}",
+        choices=APPROVE,
+        due=(today + datetime.timedelta(days=7)).isoformat(),
+        key=report_id,
+    )
+    return report_id
+
+
+def on_answer(b, mcp, key, answer, status):
+    """Files and posts the draft only when the owner chose "file it"; otherwise drops it."""
+    draft = b.state_get(f"report:{key}") if RUN_KEY.match(key or "") else None
+    if not isinstance(draft, dict):
+        print(f"No draft waits on the key {blocks.clean(key, 80)!r}; nothing sent.")
+        return None
+    b.state_delete(f"report:{key}")
+    if status != "answered" or blocks.clean(answer, 20).lower() != APPROVE[0]:
+        print("Not approved: nothing was filed or posted.")
+        return None
+    return file(mcp, draft)
+
+
+def run():
+    """A Tapas run: an approval (the answer trigger) files; otherwise the agent drafts."""
+    given = blocks.inputs("report", "repo", "channel", "reporter", "key", "answer", "status")
+    mcp, b = blocks.connect()
+    try:
+        if given["key"]:
+            url = on_answer(b, mcp, given["key"], given["answer"], given["status"] or "answered")
+            if url:
+                print(f"Filed {url} and posted it.")
+        else:
+            report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
+                              given["report"], given["repo"], given["channel"], given["reporter"],
+                              datetime.date.today())
+            print(f"Drafted; waiting for your approval on your Activity page (key {report_id}).")
+    finally:
+        if mcp:
+            mcp.close()
+    return 0
 
 
 def main(argv):
@@ -119,10 +181,9 @@ def main(argv):
     ap.add_argument("--issue-url")
     args = ap.parse_args(argv)
     if args.command is None:
-        draft = draft_from_inputs(blocks.inputs("kind", "title", "details", "repo", "channel", "reporter", "link"))
-    else:
-        with open(args.draft) as f:
-            draft = json.load(f)
+        return run()
+    with open(args.draft) as f:
+        draft = json.load(f)
     if args.command == "preview":
         i = issue(draft)
         check_channel(draft.get("channel"))
