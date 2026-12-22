@@ -1,0 +1,23 @@
+task: talk
+triggers:
+  - kind: schedule           # no cron: a talk starts when you start it
+  - kind: answer             # Tapas building block (in progress): runs again on each answer
+inputs:
+  - name: person_a
+    type: string
+    description: One of the two people, by email address or username.
+  - name: person_b
+    type: string
+    description: The other person, by email address or username.
+  - name: topic
+    type: string
+    description: What the two see differently, in neutral words, such as "Who covers support over the holidays".
+  - name: key
+    type: string
+    description: Set by the answer trigger, the key of the question answered.
+  - name: answer
+    type: string
+    description: Set by the answer trigger, the person's answer.
+  - name: status
+    type: string
+    description: Set by the answer trigger, answered, declined or overdue.

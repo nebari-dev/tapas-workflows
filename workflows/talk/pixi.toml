@@ -1,0 +1,12 @@
+[workspace]
+name = "talk"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[dependencies]
+python = "==3.13.18"
+
+[tasks]
+# What Tapas runs: start a talk (from the inputs) or take an answer (on the answer trigger).
+talk = "python talk.py"
+test = "python -m unittest discover -s tests -v"
