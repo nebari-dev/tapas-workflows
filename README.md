@@ -14,12 +14,12 @@ None of them is a PowerShift feature of its own. Each folder is three things at 
 
 ## The workflows
 
-| Workflow | What it does | Building blocks | Needs PowerShift's pending changes |
+| Workflow | What it does | Building blocks | Needs PowerShift 0.5.48 or later |
 |---|---|---|---|
 | [morning-pr-summary](workflows/morning-pr-summary) | Each weekday morning, one Slack message to you listing your open pull requests and the ones waiting for your review. | schedule, GitHub and Slack connectors | No |
-| [report-a-gap](workflows/report-a-gap) | Turns a bug or feature request told in plain words into a GitHub issue that links back to where it was reported, and posts the issue's link in a Slack channel. Nothing goes out until you approve it. | GitHub and Slack connectors; in a chat, approval of connector writes; in a run, the run's model, `ask_person`, state, `answer` trigger | In a chat, no. As a run, yes (below) |
-| [meeting-follow-ups](workflows/meeting-follow-ups) | After a meeting, reads its Google Meet transcript, records who owes what by when, and asks each owner "is it done?" until it is. | the run's model, Google Drive and Calendar connectors, `ask_person` of other people, state, schedule and `answer` triggers | Yes (below) |
-| [talk](workflows/talk) | Facilitates a talk between two people who disagree, and ends with next steps both accept, each with an owner and a date. | the run's model, `ask_person` of other people, state, `answer` trigger | Yes (below) |
+| [report-a-gap](workflows/report-a-gap) | Turns a bug or feature request told in plain words into a GitHub issue that links back to where it was reported, and posts the issue's link in a Slack channel. Nothing goes out until you approve it. | GitHub and Slack connectors; in a chat, approval of connector writes; in a run, the run's model, `ask_person`, state, `answer` trigger | In a chat, no. As a run, yes |
+| [meeting-follow-ups](workflows/meeting-follow-ups) | After a meeting, reads its Google Meet transcript, records who owes what by when, and asks each owner "is it done?" until it is. | the run's model, Google Drive and Calendar connectors, `ask_person` of other people, state, schedule and `answer` triggers | Yes |
+| [talk](workflows/talk) | Facilitates a talk between two people who disagree, and ends with next steps both accept, each with an owner and a date. | the run's model, `ask_person` of other people, state, `answer` trigger | Yes |
 
 ## What a workflow folder holds
 
@@ -73,9 +73,8 @@ Import by repository URL and folder, pinned to a commit, so what you reviewed is
 - **Commit**: a full 40-character commit SHA of this repository (pick it on the
   [commits page](https://github.com/nebari-dev/tapas-workflows/commits/main)), never a branch
 
-Until PowerShift's import by URL is merged (below), the same works by hand: clone this repository
-at that commit into your PowerShift home, then **Workflows**, **Shared workflows**, **Publish a
-folder** with the workflow's folder.
+In PowerShift: **Workflows**, **Import**, with the repository, folder and commit; or ask the chat
+to import it, and approve the plan it proposes.
 
 After installing a copy: fill in its inputs, approve the connector calls it asks for (its `access`
 list in `workflow.yaml`; change the `orgs` of a `repo-in-orgs` rule to your own organisation), and
@@ -133,8 +132,8 @@ rule's tool on the call list), `pixi.lock` present, no links and no credential f
 PowerShift's own, vendored from its import change and extended with what PowerShift's workflow spec
 adds that the schema does not have yet (the `answer` trigger, `access.askPeople`, `model`); its
 `$comment` names the commit. Whether each `pixi.lock` matches its `pixi.toml` is
-`pixi lock --check`'s job. The four folders were also read with PowerShift's own workflow reader
-from its pending building-blocks and model change: all four pass.
+`pixi lock --check`'s job. The four folders were also read with PowerShift's own workflow reader:
+all four pass.
 
 Dependencies are pinned exactly and checked before they are added (supply chain):
 
@@ -200,10 +199,10 @@ only what comes with Python. The tests stand in for pi, so they run without a mo
   from the run's information, others' from Tapas's answer when they are first asked, kept in the
   workflow's state for later runs.
 
-## Waiting on PowerShift
+## What PowerShift needs
 
-PowerShift's changes these workflows are written against are open and not merged yet: the
-building blocks (`ask_person`, state, the `answer` trigger, `access.askPeople`), a model for
-workflow runs (`model: true`), and import by repository URL, folder and commit. Until they are,
-`talk`, `meeting-follow-ups` and report-a-gap's runs work only on your machine, where the building
-blocks are stood in for; `morning-pr-summary` and report-a-gap in a chat work with PowerShift now.
+PowerShift 0.5.48 or later has every building block these workflows use: `ask_person` and
+`tell_person`, state, the `answer` trigger, `access.askPeople`, a model for workflow runs
+(`model: true`), a run's result line, and import by repository URL, folder and commit. On an
+older PowerShift, `talk`, `meeting-follow-ups` and report-a-gap's runs work only on your machine,
+where the building blocks are stood in for.
