@@ -124,6 +124,59 @@ def inputs(*names):
     return {n: os.environ.get("JAVO_PARAM_" + n.upper(), "") for n in names}
 
 
+class ParametersInvalid(Exception):
+    """A run PowerShift would refuse before it starts (its reason ParametersInvalid)."""
+
+
+GO_BOOL = {"1", "t", "T", "TRUE", "true", "True", "0", "f", "F", "FALSE", "false", "False"}
+
+
+def platform_params(declared, given):
+    """A run's parameters as PowerShift gives them: each declared input (workflow.yaml's
+    inputs) is the value given, else its default, as text, and typed ones must parse as
+    PowerShift's runner parses them (Go's ParseInt, ParseFloat, ParseBool). An input with no
+    default is one the installer fills at install; with none given here, the run is refused,
+    so a test that forgets one fails. An answer-started run is given only key, answer and
+    status. Answers the run's environment (JAVO_PARAM_<NAME>)."""
+    names = {i["name"] for i in declared}
+    unknown = sorted(set(given) - names)
+    if unknown:
+        raise ParametersInvalid(f"parameter {unknown[0]!r} is not declared")
+    env = {}
+    for item in declared:
+        name, kind = item["name"], item.get("type", "string")
+        if name in given:
+            value = str(given[name])
+        elif "default" in item:
+            value = str(item["default"])
+        else:
+            raise ParametersInvalid(f"parameter {name!r} has no value: no default, and none given")
+        ok = True
+        if kind == "integer":
+            ok = re.fullmatch(r"[+-]?[0-9]+", value) is not None
+        elif kind == "number":
+            try:
+                float(value)
+            except ValueError:
+                ok = False
+        elif kind == "boolean":
+            ok = value in GO_BOOL
+        if not ok:
+            raise ParametersInvalid(f"parameter {name!r} is not a valid {kind}: {value!r}")
+        env["JAVO_PARAM_" + name.upper().replace("-", "_").replace(".", "_")] = value
+    return env
+
+
+def refuse(b, error):
+    """Ends a run that cannot start, in one plain sentence, asking nobody: the run fails with
+    that sentence as its line. Answers the exit code."""
+    text = str(error).strip().rstrip(".")
+    line = one_line(f"Not started: {text}.")
+    b.set_result(line)
+    print(line, file=sys.stderr)
+    return 1
+
+
 def in_tapas():
     """Whether this runs in a Tapas run (or against a helper named in TAPAS_HELPER_URL)."""
     return bool(os.environ.get("JAVO_RUN_DIR") or os.environ.get("TAPAS_HELPER_URL"))
@@ -284,6 +337,11 @@ class TapasBlocks:
         got = self._call("GET", "/api/run") or {}
         return got.get("owner") or {}
 
+    def trigger(self):
+        """What started this run: schedule, manual or answer."""
+        got = self._call("GET", "/api/run") or {}
+        return (got.get("run") or {}).get("trigger") or "manual"
+
     def owner_name(self):
         """The copy's owner's display name, else their username."""
         owner = self._owner()
@@ -377,6 +435,10 @@ class LocalBlocks:
 
     def owner_username(self):
         return self.owner
+
+    def trigger(self):
+        """What started this run: manual on your machine, unless TAPAS_LOCAL_TRIGGER says."""
+        return os.environ.get("TAPAS_LOCAL_TRIGGER") or "manual"
 
     def questions(self):
         if not self.questions_file.exists():

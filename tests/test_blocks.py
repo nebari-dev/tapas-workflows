@@ -142,7 +142,8 @@ class FakeRunAPI(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/run":
-            self._send(200, {"workflow": "talk", "owner": {"username": "alice", "displayName": "Alice Example"}})
+            self._send(200, {"workflow": "talk", "owner": {"username": "alice", "displayName": "Alice Example"},
+                             "run": {"id": "r-1", "trigger": "schedule"}})
             return
         if self.path.startswith("/api/run/state?"):
             prefix = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("prefix", [""])[0]
@@ -216,6 +217,7 @@ class TapasBlocksTest(unittest.TestCase):
     def test_the_owner_s_name(self):
         self.assertEqual(self.b.owner_name(), "Alice Example")
         self.assertEqual(self.b.owner_username(), "alice")
+        self.assertEqual(self.b.trigger(), "schedule")
 
     def test_ask_person_refuses_what_tapas_would(self):
         for kwargs in [{"question": "x" * 501}, {"question": "q", "context": "x" * 2001},
@@ -295,6 +297,14 @@ class LocalBlocksTest(unittest.TestCase):
             self.assertEqual(again.state_list("talk:"), ["talk:1"])
             again.state_delete("talk:1")
             self.assertEqual(again.state_list(""), ["other"])
+
+    def test_the_trigger_is_manual_unless_said(self):
+        with tempfile.TemporaryDirectory() as d:
+            with unittest.mock.patch.dict(blocks.os.environ, {"TAPAS_LOCAL_TRIGGER": "schedule"}):
+                self.assertEqual(blocks.LocalBlocks(d).trigger(), "schedule")
+            with unittest.mock.patch.dict(blocks.os.environ, {}, clear=False):
+                blocks.os.environ.pop("TAPAS_LOCAL_TRIGGER", None)
+                self.assertEqual(blocks.LocalBlocks(d).trigger(), "manual")
 
     def test_revisions_work_as_tapas_s(self):
         with tempfile.TemporaryDirectory() as d:
