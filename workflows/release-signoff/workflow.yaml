@@ -1,0 +1,34 @@
+task: signoff
+triggers:
+  - kind: answer             # each sign-off (or decline, or overdue question) runs it again
+inputs:
+  - name: release
+    type: string
+    default: ""
+    description: What ships, such as v2.0. A sign-off starts when you run the workflow with it filled in.
+  - name: people
+    type: string
+    default: ""
+    description: Who must sign off, 2 to 10 usernames on the platform separated by commas.
+  - name: due_days
+    type: integer
+    default: "3"
+    description: How many days everyone has to approve.
+  - name: notes
+    type: string
+    default: ""
+    description: What the release holds, shown with the question.
+  - name: key
+    type: string
+    default: ""
+    description: Set by the answer trigger, the key of the question answered.
+  - name: answer
+    type: string
+    default: ""
+    description: Set by the answer trigger, the answer.
+  - name: status
+    type: string
+    default: ""
+    description: Set by the answer trigger, answered, declined or overdue.
+access:
+  askPeople: true            # it asks everyone named, not only you
