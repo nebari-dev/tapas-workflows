@@ -20,6 +20,17 @@ None of them is a PowerShift feature of its own. Each folder is three things at 
 | [report-a-gap](workflows/report-a-gap) | Turns a bug or feature request told in plain words into a GitHub issue that links back to where it was reported, and posts the issue's link in a Slack channel. Nothing goes out until you approve it. | GitHub and Slack connectors; in a chat, approval of connector writes; in a run, the run's model, `ask_person`, state, `answer` trigger | In a chat, no. As a run, yes |
 | [meeting-follow-ups](workflows/meeting-follow-ups) | After a meeting, reads its Google Meet transcript, records who owes what by when, and asks each owner "is it done?" until it is. | the run's model, Google Drive and Calendar connectors, `ask_person` of other people, state, schedule and `answer` triggers | Yes |
 | [talk](workflows/talk) | Facilitates a talk between two people who disagree, and ends with next steps both accept, each with an owner and a date. | the run's model, `ask_person` of other people, state, `answer` trigger | Yes |
+| [purchase-approval](workflows/purchase-approval) | A purchase request approved by the manager, then by finance when the amount is over a threshold. A decline asks why; the requester and you are told how it ended, and a decision record is kept. | `ask_person` of other people with choices, `answer` trigger, state, notices, result line | Yes |
+| [release-signoff](workflows/release-signoff) | Asks 2 to 10 people at once whether a release can ship; all must approve by the due date, and one decline stops it and tells everyone. | `ask_person` of several people at once with a due date, `answer` trigger, state, notices, result line | Yes |
+| [conference-approval](workflows/conference-approval) | A request to attend a conference, approved by the manager and then the division head. HR is told only after both approve; reminders after 2 business days, escalation at 5, a decision log. | `ask_person` of other people, `answer` and schedule triggers, state, notices, result line; optionally one Slack message to HR's channel | Yes |
+
+The last three are examples of flows with approvals, built only from those building blocks:
+purchase-approval shows sequential steps with a condition and a reason for a decline,
+release-signoff a parallel step with one due date, and conference-approval stages with an
+invariant (HR hears only of approved requests), reminders on a schedule counted in business days,
+stale answers logged, and a repeated request that is the one already there. In each, every
+question counts toward a limit, and a declined or overdue step ends the flow and tells the
+requester.
 
 ## What a workflow folder holds
 
