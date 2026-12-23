@@ -23,6 +23,8 @@ jobs:
           cache: true
       - name: Validate every workflow folder
         run: pixi run --frozen check
+      - name: Every linux-64 package is in the conda-forge mirror PowerShift installs from
+        run: pixi run --frozen check-mirror
       - name: Test the checker and the shared building blocks
         run: pixi run --frozen test
       - name: Lock files in sync, and each workflow's tests

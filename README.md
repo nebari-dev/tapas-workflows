@@ -137,6 +137,7 @@ MCP servers its `compatibility` line names.
 ```sh
 pixi run check     # validate every workflow folder
 pixi run test      # tests of the checker and of shared/blocks.py
+pixi run check-mirror  # every linux-64 package of every pixi.lock is in PowerShift's mirror
 for d in workflows/*/; do pixi lock --check --manifest-path "$d/pixi.toml" && pixi run --manifest-path "$d/pixi.toml" test; done
 ```
 
@@ -151,7 +152,23 @@ rule's tool on the call list), `pixi.lock` present, no links and no credential f
 PowerShift's own, vendored from its import change and extended with what PowerShift's workflow spec
 adds that the schema does not have yet (the `answer` trigger, `access.askPeople`, `model`); its
 `$comment` names the commit. Whether each `pixi.lock` matches its `pixi.toml` is
-`pixi lock --check`'s job. The four folders were also read with PowerShift's own workflow reader:
+`pixi lock --check`'s job.
+
+PowerShift installs a workflow's packages from the conda-forge OCI mirror
+(`ghcr.io/channel-mirrors/conda-forge`), not from conda-forge itself, so a build conda-forge
+has but the mirror lacks cannot be installed in a run. `scripts/check_mirror.py` checks every
+linux-64 package of every workflow's `pixi.lock` against the mirror (one anonymous token per
+package, HEAD requests at once) and names any that is missing. To relock a workflow against
+the mirror, so that only builds it has are picked:
+
+```sh
+cd workflows/<name>
+pixi config set --local mirrors '{"https://conda.anaconda.org/conda-forge": ["oci://ghcr.io/channel-mirrors/conda-forge"]}'
+pixi config set --local repodata-config.disable-sharded true   # the mirror has no sharded repodata
+rm pixi.lock && pixi lock
+```
+
+The settings go to the folder's `.pixi/config.toml`, which is not committed. The four folders were also read with PowerShift's own workflow reader:
 all four pass.
 
 Dependencies are pinned exactly and checked before they are added (supply chain):
