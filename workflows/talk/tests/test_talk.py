@@ -1,9 +1,11 @@
 import datetime
 import io
+import os
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
@@ -421,6 +423,26 @@ class LimitTest(unittest.TestCase):
             told = b.notices()
             self.assertEqual([n["person"] for n in told], [A, B, "owner"])
             self.assertTrue(all("has ended" in n["text"] for n in told))
+
+
+class AgentStopTest(unittest.TestCase):
+    """An agent step with no answer, even when asked again, ends the run in one line."""
+
+    def test_the_run_stops_in_one_plain_line(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        cwd = os.getcwd()
+        os.chdir(d.name)
+        self.addCleanup(os.chdir, cwd)
+
+        def silent(instructions, data, folder, tools="none", wants="answer"):
+            raise blocks.AgentNoAnswer(f"the run's agent gave no answer with {wants}, even when asked again")
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("JAVO_", "TAPAS_"))}
+        env.update({})
+        with mock.patch.object(talk.blocks, "agent", silent), mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(talk.main(["start", "--a", "alice", "--b", "bob", "--topic", "Who covers support", "--agent"]), 1)
+        self.assertEqual(pathlib.Path(".local/result.txt").read_text(), "Stopped: the run's agent gave no answer with a neutral topic, even when asked again.")
 
 
 if __name__ == "__main__":

@@ -455,8 +455,10 @@ def main(argv):
     b = blocks.connect()
     agent = None
     if blocks.in_tapas() or args.agent:
+        wants = {FRAME: "a neutral topic", COMMON: "where the two agree and differ", PLAN: "the next steps"}
+
         def agent(instructions, data):
-            return blocks.agent(instructions, data, HERE)
+            return blocks.agent(instructions, data, HERE, wants=wants.get(instructions, "answer"))
     if args.command is None:  # a Tapas run: its trigger decides
         given = blocks.inputs("person_a", "person_b", "topic", "key", "answer", "status")
         if given["key"]:
@@ -467,11 +469,16 @@ def main(argv):
     if args.command == "start":
         try:
             talk_id = start(b, args.a, args.b, args.topic, args.today, agent=agent)
+        except blocks.AgentUnavailable as e:
+            return blocks.stop(b, e)
         except ValueError as e:
             return blocks.refuse(b, e)
         print(f"Started talk {talk_id}.")
     elif args.command == "answer":
-        answer(b, args.key, args.answer, args.status, args.today, agent=agent)
+        try:
+            answer(b, args.key, args.answer, args.status, args.today, agent=agent)
+        except blocks.AgentUnavailable as e:
+            return blocks.stop(b, e)
         talk_id = (KEY.match(args.key or "") or [None, None])[1]
     else:
         talk_id = args.key

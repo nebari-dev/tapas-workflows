@@ -48,6 +48,13 @@ already read, and answers with JSON: each new transcript's file ID, meeting name
 The script checks every item (an owner's username, what, a date) and records the good ones;
 a transcript whose items fail the checks is reported in the run's log and not read again.
 
+Before the agent step, the run checks that its Drive calls are approved for the copy (the
+run's MCP lists them). When they are not, it asks the owners whose items are due, says on
+its line "Approve this workflow's Google Drive and Calendar calls on its page to let it read
+transcripts.", and tells the owner once (remembered in state), not on every scheduled run.
+An agent that gives no JSON is asked once more for only the JSON; if it still gives none,
+the run stops with one plain line.
+
 `workflow.yaml` declares `model: true`, so an installed copy's runs use its owner's model. Without one
 the run's agent cannot start, and the run stops with "this run has no model". Owners whose items are due are asked first.
 

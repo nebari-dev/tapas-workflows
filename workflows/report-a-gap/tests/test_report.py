@@ -1,10 +1,12 @@
 import datetime
 import io
+import os
 import json
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -172,6 +174,26 @@ class RunTest(unittest.TestCase):
         for key in ["r2", "", "../r1", "report:r1"]:
             self.assertIsNone(report.on_answer(self.b, key, "file it", "answered"))
         self.assertIsNotNone(self.b.state_get("report:r1"))
+
+
+class AgentStopTest(unittest.TestCase):
+    """An agent step with no answer, even when asked again, ends the run in one line."""
+
+    def test_the_run_stops_in_one_plain_line(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        cwd = os.getcwd()
+        os.chdir(d.name)
+        self.addCleanup(os.chdir, cwd)
+
+        def silent(instructions, data, folder, tools="none", wants="answer"):
+            raise blocks.AgentNoAnswer(f"the run's agent gave no answer with {wants}, even when asked again")
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("JAVO_", "TAPAS_"))}
+        env.update({"JAVO_PARAM_REPORT": "Export drops a row.", "JAVO_PARAM_REPO": "example-org/widgets", "JAVO_PARAM_CHANNEL": "C0123ABCD"})
+        with mock.patch.object(report.blocks, "agent", silent), mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(report.main([]), 1)
+        self.assertEqual(pathlib.Path(".local/result.txt").read_text(), "Stopped: the run's agent gave no answer with the issue's draft, even when asked again.")
 
 
 if __name__ == "__main__":

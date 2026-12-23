@@ -33,6 +33,9 @@ class FakeMCP(BaseHTTPRequestHandler):
             self.send_response(202)
             self.end_headers()
             return
+        if msg["method"] == "tools/list":
+            self._answer(msg["id"], {"tools": [{"name": "gdrive__search_files"}, {"name": "echo"}]})
+            return
         if msg["method"] == "initialize":
             self._answer(msg["id"], {"protocolVersion": "2025-06-18", "capabilities": {}}, session="s-1")
             return
@@ -96,6 +99,10 @@ class MCPTest(unittest.TestCase):
     def test_call_reads_an_event_stream_and_prefers_structured_content(self):
         with blocks.MCP(self.url) as mcp:
             self.assertEqual(mcp.call("structured", {}), {"ok": True})
+
+    def test_tools_lists_what_the_session_may_call(self):
+        with blocks.MCP(self.url) as mcp:
+            self.assertEqual(mcp.tools(), ["gdrive__search_files", "echo"])
 
     def test_a_refused_call_raises_with_the_tool_s_text(self):
         with blocks.MCP(self.url) as mcp:
@@ -503,7 +510,11 @@ FAKE_PI = """#!{python}
 import json, os, sys
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "agent_dir": os.environ.get("PI_CODING_AGENT_DIR")}}) + "\\n")
-print("Here it is.\\n```json\\n{{\\"topic\\": \\"Who covers support\\"}}\\n```")
+calls = sum(1 for _ in open(os.environ["FAKE_LOG"]))
+if calls <= int(os.environ.get("FAKE_NOJSON", "0")):
+    print("I'll search Drive for Google Meet transcripts created since 2026-12-22.")
+else:
+    print("Here it is.\\n```json\\n{{\\"topic\\": \\"Who covers support\\"}}\\n```")
 """
 FAKE_NODE = """#!{python}
 import os, pathlib, sys
@@ -538,7 +549,7 @@ class AgentTest(unittest.TestCase):
         patcher = unittest.mock.patch.dict(blocks.os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in ("JAVO_RUN_DIR", "FAKE_MODEL", "PI_CODING_AGENT_DIR", "JAVO_OUTPUT_DIR"):
+        for name in ("JAVO_RUN_DIR", "FAKE_MODEL", "PI_CODING_AGENT_DIR", "JAVO_OUTPUT_DIR", "FAKE_NOJSON"):
             blocks.os.environ.pop(name, None)
         self.cwd = blocks.os.getcwd()
         blocks.os.chdir(self.tmp)
@@ -584,6 +595,32 @@ class AgentTest(unittest.TestCase):
         call = self.calls()[0]
         self.assertIsNone(call["agent_dir"])
         self.assertEqual(call["argv"][call["argv"].index("--session-dir") + 1], str(pathlib.Path(".local") / "agent"))
+
+    def test_an_answer_without_json_is_asked_for_once_more_in_the_same_session(self):
+        blocks.os.environ["FAKE_NOJSON"] = "1"
+        self.assertEqual(blocks.agent("Find transcripts.", {}, self.folder, tools="mcp"), {"topic": "Who covers support"})
+        first, second = self.calls()
+        self.assertNotIn("--continue", first["argv"])
+        self.assertIn("--continue", second["argv"])
+        self.assertEqual(second["argv"][second["argv"].index("--session-dir") + 1],
+                         first["argv"][first["argv"].index("--session-dir") + 1])
+        self.assertIn("--no-builtin-tools", second["argv"])
+        self.assertIn("only the JSON", second["argv"][second["argv"].index("--") + 1])
+
+    def test_still_no_json_is_a_plain_stop_saying_what_is_missing(self):
+        blocks.os.environ["FAKE_NOJSON"] = "2"
+        with self.assertRaises(blocks.AgentNoAnswer) as caught:
+            blocks.agent("Find transcripts.", {}, self.folder, wants="the transcripts' action items")
+        self.assertEqual(str(caught.exception), "the run's agent gave no answer with the transcripts' action items, "
+                                                "even when asked again")
+        self.assertIsInstance(caught.exception, blocks.AgentUnavailable)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_stop_ends_a_run_in_one_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO())
+            self.assertEqual(blocks.stop(b, blocks.AgentNoAnswer("the run's agent gave no answer")), 1)
+            self.assertEqual(b.result(), "Stopped: the run's agent gave no answer.")
 
     def test_an_answer_without_json_is_an_error(self):
         with self.assertRaises(ValueError):

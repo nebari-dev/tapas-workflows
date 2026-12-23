@@ -188,9 +188,12 @@ def run():
             print(f"Filed {url} and posted it." if url else "Not filed.")
     else:
         try:
-            report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
+            report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE,
+                                                                         wants="the issue's draft"),
                               given["report"], given["repo"], given["channel"], given["reporter"],
                               datetime.date.today())
+        except blocks.AgentUnavailable as e:
+            return blocks.stop(b, e)
         except ValueError as e:
             return blocks.refuse(b, e)
         print(f"Drafted; waiting for your approval on your Activity page (key {report_id}).")

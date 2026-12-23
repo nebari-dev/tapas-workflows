@@ -1,6 +1,8 @@
 import datetime
 import io
 import json
+import os
+from unittest import mock
 import pathlib
 import sys
 import tempfile
@@ -203,6 +205,52 @@ class ResultTest(unittest.TestCase):
         self.assertEqual(self.b.result(), "Bob Example: done, \u201cSend the draft budget to alice\u201d.")
         followups.answer(self.b, "w1:0", "done", "answered", days(3))
         self.assertEqual(self.b.result(), "Nothing to do: no question is waiting on that answer.")
+
+
+def no_agent(instructions, data):
+    raise AssertionError("the agent must not run")
+
+
+class ConnectorsTest(unittest.TestCase):
+    """Without its Drive calls approved, a run says what to approve, and the owner is told once."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.folder = d.name
+
+    def test_unapproved_calls_say_what_to_approve_and_tell_the_owner_once(self):
+        b = blocks.LocalBlocks(self.folder, out=io.StringIO(), tools=[])
+        followups.run(b, no_agent, DAY)
+        self.assertEqual(b.result(), followups.APPROVE_CALLS)
+        followups.run(b, no_agent, days(1))
+        self.assertEqual([n["person"] for n in b.notices()], ["owner"])
+        self.assertIn(followups.APPROVE_CALLS, b.notices()[0]["text"])
+
+    def test_once_approved_it_reads_transcripts_and_would_tell_again_if_they_went(self):
+        b = blocks.LocalBlocks(self.folder, out=io.StringIO(), tools=[])
+        followups.run(b, no_agent, DAY)
+        b.tool_names = ["gdrive__search_files", "gdrive__read_file_content", "gcalendar__search_events"]
+        followups.run(b, lambda instructions, data: [], days(1))
+        self.assertEqual(b.result(), "Nothing was due and there were no new meetings.")
+        b.tool_names = []
+        followups.run(b, no_agent, days(2))
+        self.assertEqual(len(b.notices()), 2)
+
+    def test_an_agent_with_no_answer_ends_the_run_in_one_line(self):
+        cwd = os.getcwd()
+        os.chdir(self.folder)
+        self.addCleanup(os.chdir, cwd)
+
+        def silent(instructions, data, folder, tools="none", wants="answer"):
+            raise blocks.AgentNoAnswer(f"the run's agent gave no answer with {wants}, even when asked again")
+
+        with mock.patch.object(followups.blocks, "agent", silent), mock.patch.dict(os.environ, {}, clear=False):
+            for name in ("JAVO_RUN_DIR", "TAPAS_HELPER_URL", "JAVO_PARAM_KEY"):
+                os.environ.pop(name, None)
+            self.assertEqual(followups.main(["run"]), 1)
+        self.assertEqual(pathlib.Path(".local/result.txt").read_text(),
+                         "Stopped: the run's agent gave no answer with the new transcripts' action items, even when asked again.")
 
 
 class ScanTest(unittest.TestCase):

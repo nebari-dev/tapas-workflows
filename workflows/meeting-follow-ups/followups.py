@@ -40,6 +40,10 @@ FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 # A username on the platform (some platforms use email addresses), or owner.
 OWNER = re.compile(r"^([^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}|[a-z0-9][a-z0-9._-]{0,63})$")
 KEY = re.compile(r"^([a-z0-9-]{1,60}):([0-9]{1,3})$")
+# The calls the agent needs to read transcripts; Calendar's help but are not required.
+NEEDS = ("gdrive__search_files", "gdrive__read_file_content")
+APPROVE_CALLS = "Approve this workflow's Google Drive and Calendar calls on its page to let it read transcripts."
+TOLD = "told:calls"
 FIND = ("Find the Google Meet transcripts in Drive created since the date below that are not in "
         "`seen`, and pull out the action items of each, as steps 1 and 2 of the agent's steps in "
         "SKILL.md say, without asking anyone anything. End your answer with only this JSON: "
@@ -250,6 +254,17 @@ def run(b, agent, today):
     """A scheduled or started run: ask owners whose items are due, then look for new
     transcripts, then ask about any new item already due."""
     asked = nudge(b, today)
+    listed = b.tools()
+    if listed is not None and not set(NEEDS) <= set(listed):
+        # Without its Drive calls the agent can only say what it would do: say what to approve
+        # instead, and tell the owner once (remembered in state), not on every scheduled run.
+        if not b.state_get(TOLD):
+            b.tell_person("owner", f"Meeting follow-ups cannot read transcripts yet. {APPROVE_CALLS}")
+            b.state_set(TOLD, True)
+        b.set_result(f"{run_result(asked, [])} {APPROVE_CALLS}" if asked else APPROVE_CALLS)
+        return
+    if listed is not None and b.state_get(TOLD):
+        b.state_delete(TOLD)
     found = scan(b, agent, today)
     asked += nudge(b, today)
     b.set_result(run_result(asked, found))
@@ -308,7 +323,11 @@ def main(argv):
     elif command == "nudge":
         nudge(b, args.today)
     elif command == "run":
-        run(b, lambda instructions, data: blocks.agent(instructions, data, HERE, tools="mcp"), args.today)
+        try:
+            run(b, lambda instructions, data: blocks.agent(instructions, data, HERE, tools="mcp",
+                                                           wants="the new transcripts' action items"), args.today)
+        except blocks.AgentUnavailable as e:
+            return blocks.stop(b, e)
     text = report(b)
     (blocks.output_dir() / "follow-ups.md").write_text(text + "\n")
     print(text)
