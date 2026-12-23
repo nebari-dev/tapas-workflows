@@ -19,7 +19,7 @@ inputs:
     description: The last day, YYYY-MM-DD.
   - name: cost
     type: number
-    default: ""
+    default: "0"
     description: The total cost, travel and stay included.
   - name: currency
     type: string
@@ -39,12 +39,15 @@ inputs:
     description: Who asks to attend, by username on the platform; empty for you.
   - name: manager
     type: string
+    default: ""
     description: Who approves first, by username on the platform.
   - name: division_head
     type: string
+    default: ""
     description: Who approves next, by username on the platform.
   - name: hr
     type: string
+    default: ""
     description: Who in HR is told once a request is fully approved, by username on the platform.
   - name: hr_channel
     type: string

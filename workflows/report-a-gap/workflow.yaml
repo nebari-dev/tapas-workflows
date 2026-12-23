@@ -8,9 +8,11 @@ inputs:
     description: The bug or missing feature in your own words. The run's agent drafts the issue; you approve the exact draft before anything goes out.
   - name: repo
     type: string
+    default: ""
     description: The GitHub repository to file reports in, as owner/name.
   - name: channel
     type: string
+    default: ""
     description: The Slack channel ID to post them in, such as C0123ABCD (channel details, at the bottom).
   - name: reporter
     type: string

@@ -235,8 +235,11 @@ def main(argv):
                 setattr(args, name, value)
         args.command = "answer" if given["key"] else "start"
     if args.command == "start":
-        request_id = start(b, args.item, args.amount, args.currency, args.reason, args.requester, args.manager,
-                           args.finance, args.threshold, args.today)
+        try:
+            request_id = start(b, args.item, args.amount, args.currency, args.reason, args.requester, args.manager,
+                               args.finance, args.threshold, args.today)
+        except ValueError as e:
+            return blocks.refuse(b, e)
     else:
         answer(b, args.key, args.answer, args.status, args.today)
         request_id = args.key.split(":", 1)[0]

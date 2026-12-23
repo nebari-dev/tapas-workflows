@@ -187,9 +187,12 @@ def run():
                 url = file_approved(b, mcp, draft)
             print(f"Filed {url} and posted it." if url else "Not filed.")
     else:
-        report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
-                          given["report"], given["repo"], given["channel"], given["reporter"],
-                          datetime.date.today())
+        try:
+            report_id = start(b, lambda instructions, data: blocks.agent(instructions, data, HERE),
+                              given["report"], given["repo"], given["channel"], given["reporter"],
+                              datetime.date.today())
+        except ValueError as e:
+            return blocks.refuse(b, e)
         print(f"Drafted; waiting for your approval on your Activity page (key {report_id}).")
     return 0
 

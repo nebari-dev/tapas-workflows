@@ -78,6 +78,21 @@ class FolderTest(unittest.TestCase):
         twice = "task: run\ntriggers:\n  - kind: answer\n  - kind: answer\n"
         self.assertTrue(any("more than once" in e for e in self.errors(workflow__yaml=twice)))
 
+    def test_with_the_answer_trigger_every_input_has_a_default(self):
+        spec = "task: run\ntriggers:\n  - kind: answer\ninputs:\n  - {name: key, type: string, default: \"\"}\n  - {name: item, type: string}\n"
+        errs = self.errors(workflow__yaml=spec)
+        self.assertTrue(any("inputs[1]" in e and "'item'" in e and "default" in e for e in errs), errs)
+        self.assertEqual(self.errors(workflow__yaml=spec.replace("type: string}\n", "type: string, default: \"\"}\n")), [])
+        scheduled = spec.replace("kind: answer", "kind: schedule")
+        self.assertEqual(self.errors(workflow__yaml=scheduled), [])
+
+    def test_a_typed_input_s_default_must_parse_as_its_type(self):
+        for kind, bad in [("number", ""), ("integer", ""), ("boolean", ""), ("boolean", "yes")]:
+            spec = SPEC + f"inputs:\n  - {{name: n, type: {kind}, default: \"{bad}\"}}\n"
+            self.assertTrue(any("inputs[0].default" in e for e in self.errors(workflow__yaml=spec)), (kind, bad))
+        spec = SPEC + "inputs:\n  - {name: n, type: number, default: \"0\"}\n  - {name: b, type: boolean, default: \"false\"}\n"
+        self.assertEqual(self.errors(workflow__yaml=spec), [])
+
     def test_trigger_inputs_default_to_empty_text(self):
         spec = SPEC + "inputs:\n  - {name: key, type: string, default: \"\"}\n"
         self.assertEqual(self.errors(workflow__yaml=spec), [])

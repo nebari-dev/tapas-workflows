@@ -127,15 +127,26 @@ def check_spec(folder, errors):
         if t.get("cron") and len(t["cron"].split()) != 5:
             errors.append(f"workflow.yaml: triggers[{i}].cron must have five fields")
     names = set()
+    on_answer = "answer" in kinds
     for i, item in enumerate(spec.get("inputs", [])):
         if item["name"] in names:
             errors.append(f"workflow.yaml: inputs[{i}].name {item['name']!r} is listed more than once")
         names.add(item["name"])
-        default = item.get("default", "")
+        if on_answer and "default" not in item:
+            # A run the answer trigger starts is given only key, answer and status: every
+            # other input comes from its default, so one with none cannot run.
+            errors.append(f"workflow.yaml: inputs[{i}] {item['name']!r} needs a default: the answer trigger's "
+                          "runs give only key, answer and status")
+        if "default" not in item:
+            continue
+        default = item["default"]
+        # PowerShift parses typed parameters as text (Go's ParseInt, ParseFloat, ParseBool):
+        # an empty default is not a number or a boolean, and the run would be refused.
         ok = {"integer": INTEGER.match(default), "number": NUMBER.match(default),
               "boolean": default in ("true", "false")}.get(item["type"], True)
-        if default and not ok:
-            errors.append(f"workflow.yaml: inputs[{i}].default must be a {item['type']}")
+        if not ok:
+            errors.append(f"workflow.yaml: inputs[{i}].default must be a {item['type']}, such as "
+                          f"{ {'integer': '0', 'number': '0', 'boolean': 'false'}[item['type']]!r}")
         if not visible(item.get("description", "")):
             errors.append(f"workflow.yaml: inputs[{i}].description has hidden or control characters")
     calls = spec.get("access", {}).get("calls", [])

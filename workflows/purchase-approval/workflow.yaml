@@ -8,7 +8,7 @@ inputs:
     description: What to buy, in a few words. A request starts when you run the workflow with it filled in.
   - name: amount
     type: number
-    default: ""
+    default: "0"
     description: What it costs.
   - name: currency
     type: string
@@ -24,6 +24,7 @@ inputs:
     description: Who asks for it, by username on the platform; empty for you.
   - name: manager
     type: string
+    default: ""
     description: Who approves first, by username on the platform.
   - name: finance
     type: string

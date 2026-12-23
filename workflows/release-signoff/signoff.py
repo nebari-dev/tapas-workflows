@@ -162,7 +162,10 @@ def main(argv):
                 setattr(args, name, value)
         args.command = "answer" if given["key"] else "start"
     if args.command == "start":
-        print(f"Started sign-off {start(b, args.release, args.people, args.due_days, args.notes, args.today)}.")
+        try:
+            print(f"Started sign-off {start(b, args.release, args.people, args.due_days, args.notes, args.today)}.")
+        except ValueError as e:
+            return blocks.refuse(b, e)
     else:
         answer(b, args.key, args.answer, args.status, args.today)
     return 0

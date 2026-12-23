@@ -371,12 +371,16 @@ def main(argv):
         for name, value in given.items():
             if value:
                 setattr(args, name, value)
-        args.command = "answer" if given["key"] else "request" if given["conference"] else "remind"
+        args.command = ("answer" if given["key"] else "request" if given["conference"] or b.trigger() != "schedule"
+                        else "remind")
     touched = []
     if args.command == "request":
-        touched.append(request(b, args.today, args.conference, args.start_date, args.end_date, args.cost, args.currency,
-                               args.presenting, args.justification, args.requester, args.manager, args.division_head,
-                               args.hr, args.hr_channel))
+        try:
+            touched.append(request(b, args.today, args.conference, args.start_date, args.end_date, args.cost,
+                                   args.currency, args.presenting, args.justification, args.requester, args.manager,
+                                   args.division_head, args.hr, args.hr_channel))
+        except ValueError as e:
+            return blocks.refuse(b, e)
     elif args.command == "answer":
         answer(b, args.key, args.answer, args.status, args.today, slack=slack_sender())
         touched.append(args.key.split(":", 1)[0])

@@ -465,7 +465,10 @@ def main(argv):
         else:
             args.command, args.a, args.b, args.topic = "start", given["person_a"], given["person_b"], given["topic"]
     if args.command == "start":
-        talk_id = start(b, args.a, args.b, args.topic, args.today, agent=agent)
+        try:
+            talk_id = start(b, args.a, args.b, args.topic, args.today, agent=agent)
+        except ValueError as e:
+            return blocks.refuse(b, e)
         print(f"Started talk {talk_id}.")
     elif args.command == "answer":
         answer(b, args.key, args.answer, args.status, args.today, agent=agent)
