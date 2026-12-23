@@ -120,9 +120,17 @@ MCP servers its `compatibility` line names.
    then copy it to every folder.
 3. Write the tests first (`tests/`, standard library `unittest`), then the code. Keep it small.
 4. Say in `SKILL.md` which building blocks it needs, and keep judgement in the agent's steps.
-5. Use placeholder data only (`alice`, `bob@example.com`, `example-org`), and never put a token,
+5. Give every input a default when the workflow has the `answer` trigger: a run an answer starts
+   is given only `key`, `answer` and `status`, and every other input is its default. Inputs
+   arrive as text (`JAVO_PARAM_<NAME>`): a number as its digits, a boolean as `true` or `false`.
+   PowerShift parses typed inputs before the run starts, so a `number` or `boolean` needs a
+   default of its type (`"0"`, `"false"`), never `""`; the checker refuses both mistakes, and
+   `tests/test_platform.py` runs the approval flows with exactly the parameters PowerShift gives.
+   A manual run missing what it needs ends in one plain sentence and asks nobody
+   (`blocks.refuse`).
+6. Use placeholder data only (`alice`, `bob@example.com`, `example-org`), and never put a token,
    password or `.env` file in a folder: CI refuses files that usually hold credentials.
-6. Run the checks below, then open a pull request.
+7. Run the checks below, then open a pull request.
 
 ## Development
 
