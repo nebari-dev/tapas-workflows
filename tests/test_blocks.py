@@ -215,6 +215,7 @@ class TapasBlocksTest(unittest.TestCase):
 
     def test_the_owner_s_name(self):
         self.assertEqual(self.b.owner_name(), "Alice Example")
+        self.assertEqual(self.b.owner_username(), "alice")
 
     def test_ask_person_refuses_what_tapas_would(self):
         for kwargs in [{"question": "x" * 501}, {"question": "q", "context": "x" * 2001},
@@ -241,6 +242,36 @@ class TapasBlocksTest(unittest.TestCase):
         for key in ["", ":x", "a/b", "x" * 129, "a b"]:
             with self.assertRaises(ValueError):
                 self.b.state_get(key)
+
+
+class HelpersTest(unittest.TestCase):
+    """Small helpers the approval workflows share."""
+
+    def test_pick_matches_a_choice_whatever_its_case(self):
+        self.assertEqual(blocks.pick(" approve. ", ["Approve", "Decline"]), "Approve")
+        self.assertEqual(blocks.pick("DECLINE", ["Approve", "Decline"]), "Decline")
+        self.assertIsNone(blocks.pick("ok I guess", ["Approve", "Decline"]))
+        self.assertIsNone(blocks.pick(None, ["Approve"]))
+
+    def test_ask_keeps_the_name_tapas_gives(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), names={"bob": "Bob Example"})
+            names = {}
+            blocks.ask(b, names, "bob", "Ship it?", choices=["Approve", "Decline"], key="k")
+            self.assertEqual(names, {"bob": "Bob Example"})
+            self.assertEqual(b.questions()[0]["key"], "k")
+
+    def test_tell_all_tells_each_person_once_and_the_owner_by_either_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), owner="alice", names={"alice": "Alice Example"})
+            blocks.tell_all(b, ["bob", "alice", "owner", "bob"], "Approved.", owner_link="/files/view?path=x.md")
+            self.assertEqual(b.notices(), [{"person": "bob", "text": "Approved.", "link": None},
+                                           {"person": "owner", "text": "Approved.", "link": "/files/view?path=x.md"}])
+
+    def test_as_owner_names_the_owner_owner(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = blocks.LocalBlocks(d, out=io.StringIO(), owner="alice")
+            self.assertEqual(blocks.as_owner(b, ["Alice", "bob", "owner", ""]), ["owner", "bob", "owner", ""])
 
 
 class FileLinkTest(unittest.TestCase):

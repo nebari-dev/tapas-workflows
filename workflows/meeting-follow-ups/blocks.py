@@ -280,11 +280,18 @@ class TapasBlocks:
         """Sets the one line people see for this run (Activity, the run's page). Last one wins."""
         self._call("PUT", "/api/run/result", {"text": one_line(text) or "Done."})
 
+    def _owner(self):
+        got = self._call("GET", "/api/run") or {}
+        return got.get("owner") or {}
+
     def owner_name(self):
         """The copy's owner's display name, else their username."""
-        got = self._call("GET", "/api/run") or {}
-        owner = got.get("owner") or {}
+        owner = self._owner()
         return clean(owner.get("displayName") or owner.get("username"), 100) or "owner"
+
+    def owner_username(self):
+        """The copy's owner's username, or "" when Tapas does not say."""
+        return clean(self._owner().get("username"), 254)
 
     def _state(self, key):
         return "/api/run/state/" + urllib.parse.quote(check_key(key), safe="")
@@ -367,6 +374,9 @@ class LocalBlocks:
 
     def owner_name(self):
         return self.names.get(self.owner, self.owner)
+
+    def owner_username(self):
+        return self.owner
 
     def questions(self):
         if not self.questions_file.exists():
@@ -473,6 +483,35 @@ def json_answer(text):
     if last is None:
         raise ValueError(f"the agent's answer has no JSON: {clean(text, 300)}")
     return last
+
+
+def pick(text, choices):
+    """The choice an answer is, ignoring case, spaces and a full stop; None for words of the
+    person's own (an answer is untrusted: never guess what it means)."""
+    said = clean(text, 100).strip(" .!").lower()
+    return next((c for c in choices if c.lower() == said), None)
+
+
+def ask(b, names, person, question, **kwargs):
+    """ask_person, keeping the display name Tapas answers (personName) in names."""
+    got = b.ask_person(person, question, **kwargs) or {}
+    name = clean(got.get("personName"), 100).replace("\n", " ")
+    if name:
+        names[person] = name
+    return got
+
+
+def as_owner(b, people):
+    """People as a workflow names them, the copy's owner as "owner" whichever way given."""
+    me = (b.owner_username() or "").lower()
+    return ["owner" if p and (p.lower() == me or p.lower() == "owner") else p.lower() for p in people]
+
+
+def tell_all(b, people, text, owner_link=None):
+    """Tells each person once, the owner once whether named by username or as owner; only the
+    owner's notice carries owner_link (a file of their home)."""
+    for person in dict.fromkeys(p for p in as_owner(b, people) if p):
+        b.tell_person(person, text, link=owner_link if person == "owner" else None)
 
 
 def connect():
