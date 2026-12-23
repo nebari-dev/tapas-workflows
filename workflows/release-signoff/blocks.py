@@ -17,12 +17,15 @@ change it there and copy it.
 """
 
 import copy
+import http.client
 import json
 import os
 import re
 import pathlib
+import socket
 import subprocess
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -39,6 +42,33 @@ class ToolError(Exception):
 
 class Conflict(Exception):
     """A state key changed since it was read: read it again (update does)."""
+
+
+class Unreachable(Exception):
+    """The run API could not be reached, or answered 502, 503 or 504 (the platform restarting).
+    reached says whether the request may have arrived, so that a write may have happened."""
+
+    def __init__(self, why, reached):
+        super().__init__(why)
+        self.why, self.reached = why, reached
+
+
+RETRY_DELAYS = (1, 2, 4, 8, 15, 30, 30)  # about 90 s in all
+
+
+def retrying(attempt, what, safe, sleep, log):
+    """attempt(), tried again with backoff for about 90 s while the platform is unreachable.
+    A call that is not safe to repeat (it may have happened) is tried again only when the
+    request never arrived (connection refused, 502, 503). Logs one line per retry, never a
+    body or a token; then fails as a ToolError."""
+    for delay in RETRY_DELAYS + (None,):
+        try:
+            return attempt()
+        except Unreachable as e:
+            if delay is None or (e.reached and not safe):
+                raise ToolError(f"{what}: {e.why}") from None
+            print(f"tapas-workflows: {what}: {e.why}; trying again in {delay} s", file=log)
+            sleep(delay)
 
 
 # Tapas's limits on what a run asks and keeps.
@@ -289,29 +319,48 @@ class TapasBlocks:
     (personName), and owner_name is the copy's owner's (from GET /api/run).
     """
 
-    def __init__(self, base=None, timeout=60):
+    def __init__(self, base=None, timeout=60, sleep=time.sleep, log=None, opener=None):
         self.base = (base or os.environ.get("TAPAS_HELPER_URL") or HELPER).rstrip("/")
         self.timeout = timeout
+        self.sleep, self.log = sleep, log or sys.stderr
+        self.opener = opener or urllib.request.urlopen
 
-    def _call(self, method, path, body=None):
+    def _call(self, method, path, body=None, tries=None):
+        """One call of the run API. Reads, deletes and puts (the run's line; state, by key
+        and revision) are safe to repeat; posting a question or a notice is not, as the API
+        has no idempotency key."""
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method,
                                      headers={"Content-Type": "application/json", "Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                text = resp.read().decode()
-                return json.loads(text) if text.strip() else None
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return None
+
+        def attempt():
+            if tries is not None:
+                tries.append(1)
             try:
-                problem = json.loads(e.read().decode())
-            except ValueError:
-                problem = {}
-            why = clean(problem.get("detail") or problem.get("title") or e.reason, 300)
-            if e.code == 409:
-                raise Conflict(why) from None
-            raise ToolError(f"{method} {path}: HTTP {e.code}: {why}") from None
+                with self.opener(req, timeout=self.timeout) as resp:
+                    text = resp.read().decode()
+                    return json.loads(text) if text.strip() else None
+            except urllib.error.HTTPError as e:
+                if e.code in (502, 503, 504):
+                    raise Unreachable(f"HTTP {e.code}", reached=e.code == 504) from None
+                if e.code == 404:
+                    return None
+                try:
+                    problem = json.loads(e.read().decode())
+                except ValueError:
+                    problem = {}
+                why = clean(problem.get("detail") or problem.get("title") or e.reason, 300)
+                if e.code == 409:
+                    raise Conflict(why) from None
+                raise ToolError(f"{method} {path}: HTTP {e.code}: {why}") from None
+            except urllib.error.URLError as e:
+                refused = isinstance(e.reason, ConnectionRefusedError)
+                raise Unreachable("connection refused" if refused else f"no answer ({e.reason})",
+                                  reached=not refused) from None
+            except (TimeoutError, socket.timeout, ConnectionError, http.client.HTTPException) as e:
+                raise Unreachable(f"no answer ({type(e).__name__})", reached=True) from None
+
+        return retrying(attempt, f"{method} {path}", method != "POST", self.sleep, self.log)
 
     def ask_person(self, person, question, context=None, choices=None, due=None, key=None):
         check_question(question, context, choices, key)
@@ -364,7 +413,16 @@ class TapasBlocks:
 
     def state_set(self, key, value, rev=None):
         body = {"value": value} if rev is None else {"value": value, "rev": rev}
-        got = self._call("PUT", self._state(key), body)
+        tries = []
+        try:
+            got = self._call("PUT", self._state(key), body, tries=tries)
+        except Conflict:
+            # A write tried again may be the one that landed, its answer lost: then the key
+            # holds exactly this value, and that is not a conflict.
+            entry = self.state_entry(key) if len(tries) > 1 else None
+            if entry and entry["value"] == json.loads(json.dumps(value)):
+                return entry["rev"]
+            raise
         return got.get("rev") if isinstance(got, dict) else None
 
     def state_list(self, prefix=""):
@@ -381,7 +439,9 @@ class LocalBlocks:
     revisions, as Tapas keeps them), questions printed and kept in <folder>/questions.jsonl.
     Answer one with the workflow's `answer` command to play the person's part."""
 
-    def __init__(self, folder=".local", out=None, owner=None, names=None):
+    def __init__(self, folder=".local", out=None, owner=None, names=None, outages=None, log=None):
+        self.outages = list(outages or [])  # reasons, such as "HTTP 502", for the next calls to fail
+        self.log = log or sys.stderr
         self.folder = pathlib.Path(folder)
         self.owner = owner or os.environ.get("USER") or "owner"
         self.names = names or {}
@@ -395,10 +455,22 @@ class LocalBlocks:
     def _state(self):
         return json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
 
+    def _api(self, what, fn):
+        """fn() as the platform's API would run it: the next outages fail first, before
+        anything is done (the request never arrived), and are tried again as Tapas's are."""
+        def attempt():
+            if self.outages:
+                raise Unreachable(self.outages.pop(0), reached=False)
+            return fn()
+        return retrying(attempt, what, False, lambda delay: None, self.log)
+
     def _save(self, state):
         self.state_file.write_text(json.dumps(state, indent=2, sort_keys=True))
 
     def ask_person(self, person, question, context=None, choices=None, due=None, key=None):
+        return self._api("ask_person", lambda: self._ask_person(person, question, context, choices, due, key))
+
+    def _ask_person(self, person, question, context=None, choices=None, due=None, key=None):
         check_question(question, context, choices, key)
         q = {"person": person, "question": question, "context": context, "choices": choices, "due": due, "key": key}
         with self.questions_file.open("a") as f:
@@ -411,6 +483,9 @@ class LocalBlocks:
                 "personName": self.names.get(who, who)}
 
     def tell_person(self, person, text, link=None):
+        return self._api("tell_person", lambda: self._tell_person(person, text, link))
+
+    def _tell_person(self, person, text, link=None):
         check_notice(text, link)
         with self.notices_file.open("a") as f:
             f.write(json.dumps({"person": person, "text": text, "link": link}) + "\n")
@@ -419,6 +494,9 @@ class LocalBlocks:
         return {"id": f"local-notice-{len(self.notices())}", "personName": self.names.get(who, who)}
 
     def set_result(self, text):
+        return self._api("set_result", lambda: self._set_result(text))
+
+    def _set_result(self, text):
         self.result_file.write_text(one_line(text) or "Done.")
         print(f"\nResult: {self.result()}\n", file=self.out)
 
@@ -446,6 +524,9 @@ class LocalBlocks:
         return [json.loads(line) for line in self.questions_file.read_text().splitlines() if line]
 
     def state_entry(self, key):
+        return self._api("state_entry", lambda: self._state_entry(key))
+
+    def _state_entry(self, key):
         got = self._state().get(check_key(key))
         return dict(got) if got else None
 
@@ -454,6 +535,9 @@ class LocalBlocks:
         return entry["value"] if entry else None
 
     def state_set(self, key, value, rev=None):
+        return self._api("state_set", lambda: self._state_set(key, value, rev))
+
+    def _state_set(self, key, value, rev=None):
         state = self._state()
         now = state.get(check_key(key), {}).get("rev", 0)
         if rev is not None and rev != now:
@@ -463,9 +547,15 @@ class LocalBlocks:
         return now + 1
 
     def state_list(self, prefix=""):
+        return self._api("state_list", lambda: self._state_list(prefix))
+
+    def _state_list(self, prefix=""):
         return sorted(k for k in self._state() if k.startswith(prefix))
 
     def state_delete(self, key):
+        return self._api("state_delete", lambda: self._state_delete(key))
+
+    def _state_delete(self, key):
         state = self._state()
         state.pop(check_key(key), None)
         self._save(state)

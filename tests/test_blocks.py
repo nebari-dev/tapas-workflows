@@ -8,7 +8,9 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "shared"))
@@ -109,6 +111,17 @@ class FakeRunAPI(BaseHTTPRequestHandler):
     asked = []
     told = []
     results = []
+    # Answers to give before doing anything: a status (the request never reached the app),
+    # or ("landed", status) for a write that is done but whose answer is lost.
+    failures = []
+    requests = 0
+
+    def _fail(self):
+        FakeRunAPI.requests += 1
+        if not FakeRunAPI.failures or isinstance(FakeRunAPI.failures[0], tuple):
+            return False
+        self._send(FakeRunAPI.failures.pop(0), {"title": "Bad Gateway"})
+        return True
 
     def log_message(self, *args):
         pass
@@ -131,6 +144,8 @@ class FakeRunAPI(BaseHTTPRequestHandler):
     def do_POST(self):
         assert "Authorization" not in self.headers
         body = self._body()
+        if self._fail():
+            return
         if self.path == "/api/run/notices":
             FakeRunAPI.told.append(body)
             self._send(201, {"id": f"n-{len(FakeRunAPI.told)}", "personName": "Bob Example", **body})
@@ -141,6 +156,8 @@ class FakeRunAPI(BaseHTTPRequestHandler):
         self._send(201, {"id": f"q-{len(FakeRunAPI.asked)}", "state": "open", "personName": name, **body})
 
     def do_GET(self):
+        if self._fail():
+            return
         if self.path == "/api/run":
             self._send(200, {"workflow": "talk", "owner": {"username": "alice", "displayName": "Alice Example"},
                              "run": {"id": "r-1", "trigger": "schedule"}})
@@ -157,6 +174,9 @@ class FakeRunAPI(BaseHTTPRequestHandler):
             self._send(200, {"key": self._key(), "value": got[0], "rev": got[1]})
 
     def do_PUT(self):
+        if self._fail():
+            self._body()
+            return
         if self.path == "/api/run/result":
             FakeRunAPI.results.append(self._body())
             self._send(200, {"result": FakeRunAPI.results[-1]["text"]})
@@ -167,9 +187,14 @@ class FakeRunAPI(BaseHTTPRequestHandler):
             self._send(409, {"title": "Conflict", "status": 409, "detail": "The key changed since you read it."})
             return
         FakeRunAPI.state[key] = (body["value"], rev + 1)
+        if FakeRunAPI.failures and isinstance(FakeRunAPI.failures[0], tuple):
+            self._send(FakeRunAPI.failures.pop(0)[1], {"title": "Bad Gateway"})
+            return
         self._send(200, {"key": key, "value": body["value"], "rev": rev + 1})
 
     def do_DELETE(self):
+        if self._fail():
+            return
         FakeRunAPI.state.pop(self._key(), None)
         self._send(204)
 
@@ -179,6 +204,7 @@ class TapasBlocksTest(unittest.TestCase):
 
     def setUp(self):
         FakeRunAPI.state, FakeRunAPI.asked, FakeRunAPI.told, FakeRunAPI.results = {}, [], [], []
+        FakeRunAPI.failures, FakeRunAPI.requests = [], 0
         self.server = HTTPServer(("127.0.0.1", 0), FakeRunAPI)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -285,6 +311,92 @@ class FileLinkTest(unittest.TestCase):
             self.assertIsNone(blocks.file_link("/home/user/jobs/a b.md"))
 
 
+class RetryTest(unittest.TestCase):
+    """While the platform restarts, run API calls are tried again, but never a write that may
+    already have happened twice."""
+
+    def setUp(self):
+        FakeRunAPI.state, FakeRunAPI.asked, FakeRunAPI.told, FakeRunAPI.results = {}, [], [], []
+        FakeRunAPI.failures, FakeRunAPI.requests = [], 0
+        self.server = HTTPServer(("127.0.0.1", 0), FakeRunAPI)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.slept = []
+        self.log = io.StringIO()
+        self.b = blocks.TapasBlocks(f"http://127.0.0.1:{self.server.server_port}", sleep=self.slept.append, log=self.log)
+
+    def test_a_read_is_tried_again_through_502_503_and_504(self):
+        FakeRunAPI.state["k"] = ({"a": 1}, 3)
+        FakeRunAPI.failures = [502, 503, 504]
+        self.assertEqual(self.b.state_entry("k"), {"value": {"a": 1}, "rev": 3})
+        self.assertEqual(self.slept, [1, 2, 4])
+        lines = self.log.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn("GET /api/run/state/k", lines[0])
+        self.assertIn("HTTP 502", lines[0])
+
+    def test_it_gives_up_after_about_90_seconds(self):
+        FakeRunAPI.failures = [502] * 20
+        with self.assertRaisesRegex(blocks.ToolError, "HTTP 502"):
+            self.b.state_get("k")
+        self.assertTrue(80 <= sum(self.slept) <= 95, self.slept)
+
+    def test_a_client_error_is_not_tried_again(self):
+        FakeRunAPI.failures = [400]
+        with self.assertRaisesRegex(blocks.ToolError, "HTTP 400"):
+            self.b.state_get("k")
+        self.assertEqual((self.slept, FakeRunAPI.requests), ([], 1))
+
+    def test_a_question_is_asked_again_only_when_it_never_arrived(self):
+        FakeRunAPI.failures = [502, 503]
+        self.b.ask_person("bob", "Ship it?")
+        self.assertEqual(len(FakeRunAPI.asked), 1)
+        FakeRunAPI.failures = [504]
+        with self.assertRaisesRegex(blocks.ToolError, "HTTP 504"):
+            self.b.tell_person("bob", "Shipped.")
+        self.assertEqual(FakeRunAPI.requests, 4)
+
+    def test_a_state_write_that_landed_before_its_answer_was_lost_counts(self):
+        FakeRunAPI.state["k"] = ("old", 1)
+        FakeRunAPI.failures = [("landed", 502)]
+        self.assertEqual(self.b.state_set("k", "new", rev=1), 2)
+        self.assertEqual(FakeRunAPI.state["k"], ("new", 2))
+
+    def test_a_state_write_another_run_made_in_between_is_a_conflict(self):
+        FakeRunAPI.state["k"] = ("old", 1)
+        FakeRunAPI.failures = [502]
+        FakeRunAPI.state["k"] = ("theirs", 2)
+        with self.assertRaises(blocks.Conflict):
+            self.b.state_set("k", "mine", rev=1)
+
+    def test_the_run_s_line_is_set_again_through_a_504(self):
+        FakeRunAPI.failures = [504]
+        self.b.set_result("Done.")
+        self.assertEqual(FakeRunAPI.results, [{"text": "Done."}])
+
+    def test_refused_and_timed_out_connections(self):
+        calls = []
+
+        def opener(req, timeout):
+            calls.append(req.get_method())
+            if len(calls) == 1:
+                raise urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+            if len(calls) == 2:
+                raise TimeoutError("timed out")
+            return urllib.request.urlopen(req, timeout=timeout)
+
+        self.b.opener = opener
+        FakeRunAPI.state["k"] = (1, 1)
+        self.assertEqual(self.b.state_get("k"), 1)
+        self.assertEqual(len(calls), 3)
+        calls.clear()
+        with self.assertRaises(blocks.ToolError):
+            self.b.tell_person("bob", "Hello.")  # refused: sent again; timed out: it may have arrived
+        self.assertEqual(calls, ["POST", "POST"])
+        self.assertEqual(FakeRunAPI.told, [])
+
+
 class LocalBlocksTest(unittest.TestCase):
     def test_state_survives_a_new_instance_and_lists_by_prefix(self):
         with tempfile.TemporaryDirectory() as d:
@@ -305,6 +417,14 @@ class LocalBlocksTest(unittest.TestCase):
             with unittest.mock.patch.dict(blocks.os.environ, {}, clear=False):
                 blocks.os.environ.pop("TAPAS_LOCAL_TRIGGER", None)
                 self.assertEqual(blocks.LocalBlocks(d).trigger(), "manual")
+
+    def test_an_outage_then_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = io.StringIO()
+            b = blocks.LocalBlocks(d, out=io.StringIO(), outages=["HTTP 502"], log=log)
+            b.state_set("k", 1)
+            self.assertEqual(b.state_get("k"), 1)
+            self.assertIn("HTTP 502", log.getvalue())
 
     def test_revisions_work_as_tapas_s(self):
         with tempfile.TemporaryDirectory() as d:

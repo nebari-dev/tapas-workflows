@@ -55,6 +55,16 @@ class ParallelTest(Flow):
         self.assertEqual(self.b.result(), "v2.0 can ship: Alice Example, Bob Example and Carol Example approved.")
 
 
+class OutageTest(Flow):
+    def test_an_approval_survives_the_platform_restarting(self):
+        key = [q for q in self.b.questions() if q["person"] == "alice"][-1]["key"]
+        self.b.outages = ["HTTP 502", "HTTP 503"]
+        self.b.log = io.StringIO()
+        signoff.answer(self.b, key, "Approve", "answered", DAY)
+        self.assertEqual(self.rec()["approved"], [0])
+        self.assertEqual(len(self.b.log.getvalue().splitlines()), 2)
+
+
 class StopTest(Flow):
     def test_one_decline_stops_it_and_tells_everyone(self):
         self.say("alice", "Approve")
