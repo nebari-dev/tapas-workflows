@@ -1,0 +1,49 @@
+task: purchase
+triggers:
+  - kind: answer             # each approval (or decline, or overdue question) runs it again
+inputs:
+  - name: item
+    type: string
+    default: ""
+    description: What to buy, in a few words. A request starts when you run the workflow with it filled in.
+  - name: amount
+    type: number
+    default: ""
+    description: What it costs.
+  - name: currency
+    type: string
+    default: EUR
+    description: The three-letter currency code, such as EUR or USD.
+  - name: reason
+    type: string
+    default: ""
+    description: Why it is needed, in a sentence.
+  - name: requester
+    type: string
+    default: ""
+    description: Who asks for it, by username on the platform; empty for you.
+  - name: manager
+    type: string
+    description: Who approves first, by username on the platform.
+  - name: finance
+    type: string
+    default: ""
+    description: Who approves next when the amount is over the threshold, by username on the platform.
+  - name: threshold
+    type: number
+    default: "1000"
+    description: Over this amount, finance approves too.
+  - name: key
+    type: string
+    default: ""
+    description: Set by the answer trigger, the key of the question answered.
+  - name: answer
+    type: string
+    default: ""
+    description: Set by the answer trigger, the answer.
+  - name: status
+    type: string
+    default: ""
+    description: Set by the answer trigger, answered, declined or overdue.
+access:
+  askPeople: true            # it asks the manager and finance, not only you
