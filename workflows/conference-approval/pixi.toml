@@ -1,0 +1,12 @@
+[workspace]
+name = "conference-approval"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]
+
+[dependencies]
+python = "==3.13.18"
+
+[tasks]
+# What Tapas runs: a new request (from the inputs), an answer (answer trigger) or reminders (schedule).
+conference = "python conference.py"
+test = "python -m unittest discover -s tests -v"

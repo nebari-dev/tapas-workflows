@@ -1,0 +1,71 @@
+task: conference
+triggers:
+  - kind: schedule           # each weekday: remind approvers who have waited 2 business days
+    cron: "0 9 * * 1-5"      # a suggestion: pick your own time and time zone when you install
+    timeZone: Europe/London
+  - kind: answer             # each decision runs it again
+inputs:
+  - name: conference
+    type: string
+    default: ""
+    description: The conference's name. A request starts when you run the workflow with it filled in.
+  - name: start_date
+    type: string
+    default: ""
+    description: The first day, YYYY-MM-DD.
+  - name: end_date
+    type: string
+    default: ""
+    description: The last day, YYYY-MM-DD.
+  - name: cost
+    type: number
+    default: ""
+    description: The total cost, travel and stay included.
+  - name: currency
+    type: string
+    default: EUR
+    description: The three-letter currency code, such as EUR or USD.
+  - name: presenting
+    type: boolean
+    default: "false"
+    description: Whether the requester is presenting.
+  - name: justification
+    type: string
+    default: ""
+    description: Why attending is worth it, in a few sentences.
+  - name: requester
+    type: string
+    default: ""
+    description: Who asks to attend, by username on the platform; empty for you.
+  - name: manager
+    type: string
+    description: Who approves first, by username on the platform.
+  - name: division_head
+    type: string
+    description: Who approves next, by username on the platform.
+  - name: hr
+    type: string
+    description: Who in HR is told once a request is fully approved, by username on the platform.
+  - name: hr_channel
+    type: string
+    default: ""
+    description: Optional Slack channel ID (such as C0123ABCD) told once a request is fully approved; empty for none.
+  - name: key
+    type: string
+    default: ""
+    description: Set by the answer trigger, the key of the question answered.
+  - name: answer
+    type: string
+    default: ""
+    description: Set by the answer trigger, the answer.
+  - name: status
+    type: string
+    default: ""
+    description: Set by the answer trigger, answered, declined or overdue.
+access:
+  calls:
+    - slack__slack_send_message      # only to hr_channel, and only after full approval
+  rules:
+    - template: max-calls-per-run
+      params: {tool: slack__slack_send_message, n: 1}
+  askPeople: true                    # it asks the manager and the division head
